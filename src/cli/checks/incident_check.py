@@ -338,7 +338,15 @@ def enforce_rules(incidents, check_cfg):
                 except (ValueError, TypeError):
                     timeout_sec = 30
 
-                if not cmd:
+                if cmd and not check_cfg.get("allow_custom_commands", True):
+                    results.append({
+                        "status": "WARN",
+                        "rule": f"Command '{name}' was not run: a person must run it",
+                        "source": source,
+                        "severity": severity,
+                        "needs_human": True,
+                    })
+                elif not cmd:
                     results.append({
                         "status": "WARN",
                         "rule": "custom_command missing 'run' or 'command' attribute",
@@ -599,8 +607,11 @@ def run_incident_check(incidents_dir, check_cfg):
             "extra_deps": extra_deps,
         }
 
+    # A rule that was skipped for safety must not end in a clean GO.
+    needs_human = any(r.get("needs_human") for r in enforced)
+
     return {
-        "status": "PASS",
+        "status": "WARN" if needs_human else "PASS",
         "message": " | ".join(msg_parts),
         "enforced_rules": enforced,
         "overrides": overrides,

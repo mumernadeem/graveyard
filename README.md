@@ -300,6 +300,25 @@ JSON output (`--output json`) is non-zero exit on BLOCK, perfect for any pipelin
 
 ---
 
+## 🤖 AI Agents (MCP)
+
+AI agents now write manifests and trigger deploys. `graveyard mcp` gives them the same gates as people, over the [Model Context Protocol](https://modelcontextprotocol.io).
+
+```bash
+# run inside your project
+claude mcp add graveyard -- graveyard mcp
+```
+
+| Tool | What the agent gets |
+|---|---|
+| `list_deploy_rules` | Every rule, with the incident that caused it |
+| `check_deploy` | GO, CAUTION or BLOCK with reasons, plus a Deploy Decision Record |
+| `draft_incident_rules` | A draft postmortem with deploy rules, for a person to review |
+
+**Safe by default.** An agent can write files, so it could write a `custom_command` rule and then trigger it. Those rules are not run for agents. They return CAUTION and ask for a person, unless you start the server with `--allow-commands`. Paths outside the project are refused.
+
+---
+
 ## 🧪 Built-in CLI Commands
 
 | Command | What it does |
@@ -308,6 +327,7 @@ JSON output (`--output json`) is non-zero exit on BLOCK, perfect for any pipelin
 | `graveyard demo` | 30-second demo using built-in sample data — zero setup |
 | `graveyard learn` | Convert any unstructured postmortem (file or text) into deploy gates via AI or smart heuristics |
 | `graveyard rules` | List all active incident rules, their source postmortems, and severities |
+| `graveyard mcp` | Serve the deploy gates to AI agents such as Claude Code (MCP over stdio) |
 | `graveyard init` | Detect your stack (Python/Node/Go, K8s, GitHub Actions, etc.) and write a starter config |
 | `graveyard validate` | Lint `.graveyard.yml` and all incident files for typos, unknown rule types, invalid values |
 

@@ -133,12 +133,16 @@ def cmd_check(args):
     # 1. Run Incident-Trained Gates FIRST to gather policy overrides
     incident_cfg = get_check_config(config, "incidents")
     incidents_dir = incident_cfg.get("dir", "incidents")
-    
+    if not getattr(args, "allow_commands", True):
+        incident_cfg = {**incident_cfg, "allow_custom_commands": False}
+
     incident_result = run_incident_check(incidents_dir, incident_cfg)
     results["Incident Gates"] = incident_result
     
     if incident_result["status"] == "FAIL":
         has_errors = True
+    elif incident_result["status"] == "WARN":
+        has_warnings = True
     elif incident_result["status"] == "SKIP":
         skipped += 1
         
@@ -774,6 +778,11 @@ def main():
     learn_parser.add_argument("--save", action="store_true", help="Automatically save to incidents/ directory")
     learn_parser.add_argument("--out", help="Specific destination filepath for the generated postmortem")
 
+    # ── mcp command ──
+    mcp_parser = subparsers.add_parser("mcp", help="Serve the deploy gates to AI agents over MCP (stdio)")
+    mcp_parser.add_argument("--allow-commands", action="store_true",
+                            help="Let agent-triggered checks run custom_command rules (off by default)")
+
     # Windows consoles default to a legacy code page that cannot print the
     # box-drawing characters and emoji used in the output.
     for stream in (sys.stdout, sys.stderr):
@@ -796,6 +805,9 @@ def main():
         cmd_rules(args)
     elif args.command == "learn":
         cmd_learn(args)
+    elif args.command == "mcp":
+        from mcp_server import serve
+        sys.exit(serve(allow_commands=args.allow_commands))
     else:
         parser.print_help()
 
