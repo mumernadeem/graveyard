@@ -2,60 +2,28 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
-    name: Create GitHub Release
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
-
-      - name: Install build tools
+          python-version: "3.13"
+      - name: Test, and check that the tag has the right version
         run: |
-          python -m pip install --upgrade pip
-          pip install build
-
-      - name: Build distributions
-        run: python -m build
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+          pip install . pytest build
+          pytest tests/unit -q
+          test "graveyard ${GITHUB_REF_NAME#v}" = "$(graveyard --version)"
+      - run: python -m build
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: dist/*
           generate_release_notes: true
-          name: "Graveyard ${{ github.ref_name }} — Incident-Trained Deploy Gates"
-          body: |
-            ## 🪦 Graveyard ${{ github.ref_name }}
-
-            Turn your past incidents into unbreakable deploy gates. Your worst days become your strongest safeguards.
-
-            ### ✨ Highlights in this release
-
-            - **📦 Standard Python Packaging**: Installable with `pip` or `pipx` straight from GitHub via `pyproject.toml`.
-            - **🧠 AI & Smart Heuristic Incident Learner (`graveyard learn`)**: Ingest unstructured incident reports or text directly into enforceable deploy gates in seconds without manual YAML editing.
-            - **📋 Active Rules Overview (`graveyard rules`)**: View an interactive formatted table of all active rules, their source postmortems, and severities.
-            - **🛡️ Extended Rules Engine**:
-              - `custom_command`: Run any custom team verification script (e.g. database migration checks, schema validators, linters).
-              - `blast_radius`: Enforce line and file change limits on sensitive deploy windows (e.g. Friday deploys).
-              - `env_check`: Ensure critical environment variables and secrets are present prior to deployment.
-            - **📊 Native GitHub Step Summaries**: Automatic rich table summaries directly in `$GITHUB_STEP_SUMMARY` for every CI pipeline run.
-            - **🧪 Complete Unit Test Suite**: 56 unit tests passing across Python 3.9 through 3.13.
-
-            ### 🚀 Quick Install
-
-            ```bash
-            pip install git+https://github.com/mumernadeem/graveyard.git@${{ github.ref_name }}
-            graveyard demo
-            ```

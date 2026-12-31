@@ -1,47 +1,31 @@
-# Famous Incidents — Reconstructions with Deploy Rules
+# Which famous outages could a check like this have stopped?
 
-This directory contains reconstructions of well-known public software incidents, each accompanied by the Graveyard Deploy Rules that *would have prevented them*.
+Fewer than you may think. We read six public reports and asked one question: would
+a rule that Graveyard can check have stopped *exactly this*?
 
-These exist for three reasons:
-1. **Inspiration** — see how to write Deploy Rules that capture the lessons of an incident
-2. **Onboarding** — drop one into your `incidents/` directory to see Graveyard in action immediately
-3. **Education** — every entry links to the original public postmortem so you can read the full story
+| Outage | Cause in short | Could Graveyard have stopped it? |
+|---|---|---|
+| [Knight Capital 2012](https://www.sec.gov/litigation/admin/2013/34-70694.pdf) | New code reached only 7 of 8 servers. The old server used an old function again. | **Partly.** Not with a built-in rule. A `custom_command` that compares the version on every server could have, if it runs after the last copy and before the new function is used. |
+| [GitLab 2017](https://about.gitlab.com/blog/2017/02/01/gitlab-dot-com-database-incident/) | A person deleted the wrong database folder by hand. | **No.** It was not a deploy. |
+| [AWS S3 2017](https://aws.amazon.com/message/41926/) | A command by hand removed too many servers. | **No.** It was not a deploy. |
+| [Cloudflare 2019](https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/) | A new search pattern used all the CPU. The tests passed, because nothing measured CPU time. | **Partly.** Only with a `custom_command` that measures CPU time. A higher test pass rate changes nothing. |
+| [Facebook 2021](https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/) | A maintenance command cut the network between the data centres. | **No.** It was not a deploy. |
+| [Atlassian 2022](https://www.atlassian.com/engineering/post-incident-review-april-2022-outage) | A script got the wrong list of IDs and deleted customer sites. | **Partly.** Only if the script runs through a pipeline with a check of the list. |
 
----
+## What this teaches about writing rules
 
-## Index
+1. Start with the root cause, not with a rule that is easy to write. "No deploys on
+   Friday" does not repair a wrong cache key.
+2. Ask: with this rule in place, would the same change have been stopped? If not,
+   leave it out.
+3. The built-in rules cover common settings. For everything special, write a small
+   test and run it with `custom_command`. That is often the best rule of all.
+4. Some incidents need no deploy rule. Write that down too.
 
-| Incident | Year | Cost / Impact | What Graveyard Catches |
-|---|---|---|---|
-| [Knight Capital — $460M in 45 minutes](./famous-incidents/knight-capital-2012.md) | 2012 | $460M loss, company acquired | Replica consistency, dead-code flag detection |
-| [GitLab — `rm -rf` on production DB](./famous-incidents/gitlab-db-deletion-2017.md) | 2017 | 6 hrs of data lost, 18 hr outage | After-hours deploy block, backup-service health |
-| [AWS S3 — A typo took down half the internet](./famous-incidents/aws-s3-outage-2017.md) | 2017 | 4 hrs of S3 us-east-1 down | Min-replica enforcement, dependency health |
-| [Cloudflare — Regex CPU exhaustion](./famous-incidents/cloudflare-regex-2019.md) | 2019 | 27 min global outage | Test pass rate, security review gate |
-| [Facebook — BGP misconfiguration](./famous-incidents/facebook-bgp-2021.md) | 2021 | 6 hrs of FB/IG/WhatsApp down | Deploy-window block, DNS dependency check |
-| [Atlassian — 14-day outage](./famous-incidents/atlassian-outage-2022.md) | 2022 | 400 customers locked out for up to 14 days | Friday deploy block, backup verification |
+## An example with a test of its own
 
----
-
-## How to use these
-
-```bash
-# Try one out — copy it into your incidents/ directory
-cp examples/famous-incidents/gitlab-db-deletion-2017.md incidents/
-
-# See the rules light up
-graveyard validate
-graveyard check --tests ./test-results/
+```graveyard
+- type: custom_command
+  name: Every server runs the same version
+  run: python scripts/compare_versions.py
 ```
-
----
-
-## Contributing a new incident
-
-We love contributions. If you know of a public postmortem that would make a great Graveyard example:
-
-1. Add a new `.md` file to `famous-incidents/` following the existing format
-2. Always link to the original public postmortem source
-3. Include a `## What Graveyard Would Have Caught` section with a fenced ` ```graveyard ` block
-4. Submit a PR — see [../CONTRIBUTING.md](../CONTRIBUTING.md)
-
-The best incident reconstructions teach a transferable lesson, not just a one-off failure.

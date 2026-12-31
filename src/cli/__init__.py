@@ -1,4 +1,1 @@
-"""
-Graveyard CLI package.
-"""
-__version__ = "0.6.0"
+"""Graveyard: rules from past incidents, checked before every deploy."""

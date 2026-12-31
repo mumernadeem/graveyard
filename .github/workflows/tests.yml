@@ -2,37 +2,90 @@ name: Tests
 
 on:
   push:
-    branches: [master, main]
   pull_request:
-    branches: [master, main]
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-24.04  # newest Ubuntu image with Python 3.9
+  unit:
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
-
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install test dependencies
-        run: pip install pytest
-
-      - name: Run tests
-        run: pytest tests/unit/ -v --tb=short
-
-      - name: Install graveyard package
-        run: pip install -e .
-
-      - name: Run CLI smoke test
+          python-version: ${{ matrix.python }}
+      - run: pip install . pytest
+      - run: pytest tests/unit -q
+      - name: The installed program works in an empty folder
         run: |
-          python src/cli/graveyard.py check --config tests/ci-config.yml --tests tests/sample-results/passing.xml
-          graveyard rules
+          cd "$(mktemp -d)"
+          graveyard demo
+          graveyard init
           graveyard validate
-          echo "Smoke test passed"
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install . pytest
+      - run: pytest tests/unit -q
+
+  action:
+    strategy:
+      matrix:
+        system: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: A good deploy
+        id: good
+        uses: ./
+        with:
+          config: tests/ci-config.yml
+          tests: tests/sample-results/passing.xml
+          k8s-dir: tests/sample-k8s/good-deployment.yaml
+      - name: A bad deploy
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          config: tests/ci-config.yml
+          k8s-dir: tests/sample-k8s/bad-deployment.yaml
+      - name: A deploy without any information
+        id: nothing
+        continue-on-error: true
+        uses: ./
+        with:
+          config: tests/ci-config.yml
+      - name: Compare the decisions
+        shell: bash
+        env:
+          DECISIONS: "${{ steps.good.outputs.decision }} ${{ steps.bad.outputs.decision }} ${{ steps.nothing.outputs.decision }}"
+          OUTCOMES: "${{ steps.good.outcome }} ${{ steps.bad.outcome }} ${{ steps.nothing.outcome }}"
+        run: |
+          echo "$DECISIONS / $OUTCOMES"
+          test "$DECISIONS" = "GO BLOCK BLOCK"
+          test "$OUTCOMES" = "success failure failure"
+
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t graveyard .
+      - run: docker run --rm graveyard demo
+      - name: A real scan of an old image must block
+        run: |
+          mkdir -p scan/incidents
+          printf '# Incident: Old image\n\n```graveyard\n- type: security_scan\n  block_on: high\n```\n' > scan/incidents/old.md
+          if docker run --rm -v "$PWD/scan:/project" graveyard check --image docker.io/library/python:3.12.0-slim-bookworm > out.txt; then
+            cat out.txt; exit 1
+          fi
+          cat out.txt
+          grep -Eq "[1-9][0-9]* (HIGH|CRITICAL)" out.txt

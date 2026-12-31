@@ -1,83 +1,68 @@
 """
-Security Check - Trivy Integration
+Vulnerability scan of an image with Trivy.
 """
-import os
 import json
-import subprocess
 import shutil
+import subprocess
 
-def run_security_check(image, check_cfg):
-    """
-    Run Trivy security scanning against configured severity thresholds.
-    """
-    if not image:
-        return {"status": "SKIP", "message": "No container image provided (use --image)"}
+from rules import SEVERITIES
 
-    # Check if trivy is installed
+
+def at_or_above(severity):
+    return SEVERITIES[SEVERITIES.index(severity):]
+
+
+def scan(image):
+    """Return (counts by severity, None) or (None, reason)."""
     if not shutil.which("trivy"):
-        return {"status": "WARN", "message": "Trivy not found. Please install Trivy: brew install trivy"}
-
-    block_on = check_cfg.get("block_on", "CRITICAL")
-    warn_on = check_cfg.get("warn_on", "HIGH")
-    max_high = check_cfg.get("max_high", 5)
-
+        return None, "Trivy is not installed, see https://trivy.dev"
     try:
-        # Run trivy command and capture JSON output
-        # Using --scanners vuln to keep it fast
-        # Using --quiet to suppress extra output
-        result = subprocess.run(
-            ["trivy", "image", "--format", "json", "--scanners", "vuln", "--quiet", image],
-            capture_output=True,
-            text=True
-        )
+        # The options for severities win over a trivy.yaml or a variable that would hide something.
+        proc = subprocess.run(["trivy", "image", "--format", "json", "--scanners", "vuln", "--quiet", "--ignore-unfixed=false",
+                               "--severity", ",".join(["UNKNOWN", *SEVERITIES]), image],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, f"Trivy did not finish: {e}"
+    if proc.returncode != 0:
+        return None, f"Trivy failed: {(proc.stderr.strip().splitlines() or ['no message'])[-1][:200]}"
+    try:
+        answer = json.loads(proc.stdout)
+        results = answer.get("Results")
+        if not results:
+            return None, "Trivy found nothing that it can check in this image"
+        if ((answer.get("Metadata") or {}).get("OS") or {}).get("EOSL"):
+            return None, "the system in this image is too old and gets no security data any more"
+        counts = dict.fromkeys(["UNKNOWN", *SEVERITIES], 0)
+        for result in results:
+            for found in result.get("Vulnerabilities") or []:
+                severity = str(found.get("Severity")).upper()
+                counts[severity if severity in counts else "UNKNOWN"] += 1
+    except (ValueError, AttributeError, TypeError) as e:
+        return None, f"the answer of Trivy cannot be read: {e}"
+    return counts, None
 
-        if result.returncode != 0 and not result.stdout:
-            return {"status": "FAIL", "message": f"Trivy scan failed: {result.stderr.strip()}"}
 
-        # Parse Trivy JSON
-        data = json.loads(result.stdout)
-        
-        counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
-        
-        # Trivy output structure:
-        # { "Results": [ { "Vulnerabilities": [ { "Severity": "HIGH", ... } ] } ] }
-        for res in data.get("Results", []):
-            for vuln in res.get("Vulnerabilities", []):
-                sev = vuln.get("Severity", "UNKNOWN")
-                if sev in counts:
-                    counts[sev] += 1
-                else:
-                    counts["UNKNOWN"] += 1
+def broken_limits(counts, block_on=None, max_high=None):
+    """The limits that are exceeded, as short texts."""
+    broken = []
+    if block_on:
+        broken += [f"{counts[s]} {s}" for s in at_or_above(block_on) + (["UNKNOWN"] if block_on == "LOW" else []) if counts[s]]
+    if max_high is not None and counts["HIGH"] > max_high:
+        broken.append(f"{counts['HIGH']} HIGH, at most {max_high} allowed")
+    return broken
 
-        crit = counts["CRITICAL"]
-        high = counts["HIGH"]
-        med = counts["MEDIUM"]
 
-        msg = f"{crit} critical, {high} high, {med} medium vulns"
-
-        # Logic for blocking/warning
-        if block_on == "CRITICAL" and crit > 0:
-            return {"status": "FAIL", "message": f"{msg} (blocked: {crit} CRITICAL)"}
-            
-        if block_on == "HIGH" and high > 0:
-            return {"status": "FAIL", "message": f"{msg} (blocked: {high} HIGH)"}
-
-        # Custom threshold for max HIGH
-        if crit > 0:
-            # We already checked if we block on critical. If we are here, block_on must be OFF or None, 
-            # but usually >0 critical is a block or at least warn
-            pass
-
-        if high > max_high:
-            return {"status": "FAIL", "message": f"{msg} (blocked: {high} HIGH > {max_high} max)"}
-            
-        if warn_on == "HIGH" and high > 0:
-            return {"status": "WARN", "message": f"{msg} (warn: {high} HIGH)"}
-            
-        if warn_on == "MEDIUM" and med > 0:
-            return {"status": "WARN", "message": f"{msg} (warn: {med} MEDIUM)"}
-
-        return {"status": "PASS", "message": msg}
-
-    except Exception as e:
-        return {"status": "WARN", "message": f"Failed to run Trivy: {e}"}
+def run_security_check(image, cfg):
+    """Scan the image. The result has 'counts' if the scan worked."""
+    if not image:
+        return {"status": "SKIP", "message": "No image given (use --image)"}
+    counts, problem = scan(image)
+    if problem:
+        return {"status": "FAIL", "message": f"{image} was not scanned: {problem}"}
+    text = ", ".join(f"{counts[s]} {s.lower()}" for s in [*reversed(SEVERITIES), "UNKNOWN"] if s != "UNKNOWN" or counts[s])
+    broken = broken_limits(counts, cfg["block_on"], cfg["max_high"])
+    if broken:
+        return {"status": "FAIL", "message": f"{text} (blocked: {'; '.join(broken)})", "counts": counts}
+    if counts["UNKNOWN"] or (cfg["warn_on"] and broken_limits(counts, cfg["warn_on"])):
+        return {"status": "WARN", "message": text, "counts": counts}
+    return {"status": "PASS", "message": text, "counts": counts}

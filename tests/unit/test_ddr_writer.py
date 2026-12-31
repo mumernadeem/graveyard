@@ -71,7 +71,7 @@ class TestDDRWriter:
                 "message": "2 rules enforced",
                 "enforced_rules": [
                     {"status": "PASS", "rule": "Deploy window OK", "source": "Cache Incident", "severity": "P2"},
-                    {"status": "INFO", "rule": "Min 3 replicas", "source": "DB Incident", "severity": "P1"},
+                    {"status": "FAIL", "rule": "Min 3 replicas", "source": "DB Incident", "severity": "P1"},
                 ],
             },
         }
@@ -91,9 +91,9 @@ class TestDDRWriter:
         write_ddr("app", "prod", "GO", results)
         assert os.path.isdir("deploy-records")
 
-    def test_generated_by_graveyard(self):
-        results = {"Tests": {"status": "PASS", "message": "ok"}}
-        path = write_ddr("app", "prod", "GO", results)
-        with open(path, encoding="utf-8") as f:
-            content = f.read()
-        assert "Graveyard CLI" in content
+    def test_two_records_in_one_second_and_odd_names(self):
+        results = {"Tests": {"status": "PASS", "message": "a | b\nc"}}
+        paths = {write_ddr("team/app", "../prod", "GO", results) for _ in range(5)}
+        assert len(paths) == 5 and all(os.path.dirname(p) == "deploy-records" for p in paths)
+        with open(paths.pop(), encoding="utf-8") as f:
+            assert "| Tests | ✅ PASS | a \\| b c |" in f.read()

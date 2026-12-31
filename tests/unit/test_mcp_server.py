@@ -12,6 +12,7 @@ CLI_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "src", "cli")
 sys.path.insert(0, CLI_DIR)
 
 import mcp_server
+from conftest import DEPLOYMENT
 
 
 def call(name, arguments=None, allow_commands=False):
@@ -27,11 +28,11 @@ def call(name, arguments=None, allow_commands=False):
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """An empty project with every check except incidents switched off."""
+    """A project with a good manifest and no incidents yet."""
     root = tmp_path / "project"
     (root / "incidents").mkdir(parents=True)
-    off = "".join(f"  {c}:\n    enabled: false\n" for c in ("tests", "security", "k8s", "dependencies", "cost"))
-    (root / ".graveyard.yml").write_text(f"project: demo\nenvironment: staging\nchecks:\n{off}", encoding="utf-8")
+    (root / ".graveyard.yml").write_text("project: demo\nenvironment: staging\n", encoding="utf-8")
+    (root / "app.yaml").write_text(DEPLOYMENT, encoding="utf-8")
     monkeypatch.chdir(root)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     return root
@@ -53,6 +54,7 @@ def test_initialize_negotiates_version():
 def test_notifications_get_no_reply_and_unknown_methods_fail():
     assert mcp_server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     assert mcp_server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "nope"})["error"]["code"] == -32601
+    assert mcp_server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [1]})["error"]["code"] == -32602
 
 
 def test_rules_are_traced_to_their_incident(project):
@@ -64,9 +66,23 @@ def test_rules_are_traced_to_their_incident(project):
 
 def test_check_writes_a_decision_record(project):
     add_incident(project, "- type: min_replicas\n  value: 3")
-    error, data = call("check_deploy")
+    error, data = call("check_deploy", {"k8s_dir": "app.yaml"})
     assert not error and data["overall_decision"] == "GO"
     assert len(list((project / "deploy-records").iterdir())) == 1
+
+
+def test_an_agent_that_gives_nothing_gets_no_go(project):
+    assert call("check_deploy")[1]["overall_decision"] == "BLOCK"
+    add_incident(project, "- type: min_replicas\n  value: 3")
+    assert call("check_deploy")[1]["overall_decision"] == "BLOCK"
+
+
+def test_mistakes_are_told_to_the_agent(project):
+    add_incident(project, "- type: min_replica\n  value: 3")
+    assert "unknown rule type" in call("list_deploy_rules")[1]["cannot_be_enforced"][0]["problem"]
+    (project / ".graveyard.yml").write_text("checks: {test: {}}", encoding="utf-8")
+    error, text = call("check_deploy", {"k8s_dir": "app.yaml"})
+    assert error and "BLOCK" in text
 
 
 def test_block_is_a_result_not_a_crash(project, monkeypatch):
@@ -93,6 +109,7 @@ def test_agent_cannot_run_commands_by_default(project):
     ({"image": "--config=evil"}, "valid container image"),
     ({"k8s_dir": 5}, "must be a string"),
     ({"allow_commands": "true"}, "unknown argument"),
+    ({"base": "--output=x"}, "valid commit"),
 ])
 def test_bad_arguments_are_refused(project, arguments, reason):
     error, text = call("check_deploy", arguments)
@@ -122,7 +139,7 @@ def test_stdio_session_end_to_end(project):
         '{"jsonrpc":"2.0","method":"notifications/initialized"}',
         "not json",
         '{"jsonrpc":"2.0","id":2,"method":"tools/list"}',
-        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_deploy","arguments":{}}}',
+        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"check_deploy","arguments":{"k8s_dir":"app.yaml"}}}',
         '{"jsonrpc":"2.0","id":4,"method":"ping"}',
     ]
     proc = subprocess.run([sys.executable, os.path.join(CLI_DIR, "graveyard.py"), "mcp"],

@@ -27,5 +27,5 @@ What you expected to happen.
 **Environment:**
 - OS: [e.g., Ubuntu 22.04, macOS 14]
 - Python version: [e.g., 3.12.1]
-- Graveyard version: [e.g., 0.4.0]
+- Graveyard version: [output of `graveyard --version`]
 - Running in: [Docker / local / CI]

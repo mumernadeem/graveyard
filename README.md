@@ -1,360 +1,195 @@
-# 🪦 Graveyard
+# Graveyard
 
-<p align="center">
-  <img src="assets/logo.png" alt="Graveyard Logo" width="120" />
-</p>
+[![Tests](https://github.com/mumernadeem/graveyard/actions/workflows/tests.yml/badge.svg)](https://github.com/mumernadeem/graveyard/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-<p align="center">
-  <strong>Turn your past incidents into unbreakable deploy gates.</strong><br/>
-  <em>Your worst days become your strongest safeguards.</em>
-</p>
-
-<p align="center">
-  <img src="assets/terminal-demo.gif" alt="graveyard demo: past incidents block a bad Kubernetes deploy" width="760" />
-  <br/>
-  <sub><a href="assets/terminal-demo.png">Static screenshot</a></sub>
-</p>
-
-<p align="center">
-  <a href="https://github.com/mumernadeem/graveyard/actions/workflows/tests.yml"><img src="https://github.com/mumernadeem/graveyard/actions/workflows/tests.yml/badge.svg" alt="Tests" /></a>
-  <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
-  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" alt="Python: 3.9+" /></a>
-  <a href="#"><img src="https://img.shields.io/badge/dependencies-zero-brightgreen.svg" alt="Zero Dependencies" /></a>
-</p>
-
----
-
-Graveyard reads your postmortem markdown files, extracts the *"What we should have checked"* rules, and enforces them as actual deploy policies — every deploy, automatically.
-
-
----
-
-## ⚡ See it in action (30 seconds)
+**Write a rule into the report of an incident. Graveyard checks it before every
+deploy, and tells you which incident it comes from.**
 
 ```bash
 pip install git+https://github.com/mumernadeem/graveyard.git
 graveyard demo
 ```
 
-You'll see Graveyard load 3 sample incidents, enforce 10 rules learned from them, catch 5 problems in a bad K8s manifest, and write a Deploy Decision Record. **No setup, no config, no network calls — runs on the Python standard library only**, on Linux, macOS and Windows.
-
----
-
-## 🤔 "Why not just use OPA / Checkov / Trivy?"
-
-| Capability | Graveyard | OPA / Gatekeeper | Checkov | Trivy | GitHub Actions |
-|---|---|---|---|---|---|
-| **Every rule traces back to the incident that caused it** | ✅ **Core feature** | ❌ | ❌ | ❌ | ❌ |
-| Rules live inside the postmortem (Markdown + YAML) | ✅ | ❌ (Rego) | ❌ | ❌ | ❌ |
-| Deploy-window blocking (no-Friday-deploys) | ✅ Built-in | Write it in Rego | ❌ | ❌ | Manual |
-| Audit record per deploy (DDR) | ✅ Built-in | Decision logs | ❌ | ❌ | Run logs |
-| K8s manifest validation | Basic (limits, probes, replicas, tags) | ✅ Full policy engine | ✅ | ✅ | ❌ |
-| Container vulnerability scan | Via Trivy | ❌ | Needs API key | ✅ | ❌ |
-| Test pass-rate gates | ✅ | ❌ | ❌ | ❌ | Manual |
-| Cloud cost estimate | Rough estimate | ❌ | ❌ | ❌ | ❌ |
-| Single unified GO/CAUTION/BLOCK | ✅ | ❌ | ❌ | ❌ | ❌ |
-
-**The difference:** Other tools check *what's in your code*. Graveyard checks *what your team has learned the hard way*. Every postmortem you write becomes a permanent guard rail.
-
-**Graveyard does not replace these tools.** Its K8s and security checks are deliberately basic (the security check calls Trivy). Run it alongside your policy engine and scanners: they enforce best practice, Graveyard enforces your own history.
-
----
-
-## 📦 Install
-
-### Option 1 — Install with pip (recommended)
-```bash
-pip install git+https://github.com/mumernadeem/graveyard.git
-# or keep it isolated with pipx:
-pipx install git+https://github.com/mumernadeem/graveyard.git
-```
-
-### Option 2 — Clone & Install Local / Editable
-```bash
-git clone https://github.com/mumernadeem/graveyard.git
-cd graveyard
-pip install -e .
-graveyard demo
-```
-
-### Option 3 — Docker (build locally)
-```bash
-git clone https://github.com/mumernadeem/graveyard.git
-docker build -t graveyard ./graveyard
-docker run --rm -v $(pwd):/project graveyard check
-```
-
----
-
-## 🚀 Quick Start
-
-```bash
-# 1. Initialize Graveyard in your project (auto-detects stack)
-graveyard init
-
-# 2. Add a postmortem to incidents/
-cat > incidents/2025-06-20-cache-stampede.md << 'EOF'
-# Incident: Friday Cache Stampede
-# Date: 2025-06-20
-# Severity: P2
-
-## What Happened
-We deployed Friday at 5pm. The cache schema change caused a stampede on Postgres.
-
-## Deploy Rules
-
-```graveyard
-- type: deploy_window
-  block_days: friday
-  block_after: "16:00"
-
-- type: min_pass_rate
-  value: 98
-```
-EOF
-
-# 3. Validate that your incident files are well-formed
-graveyard validate
-
-# 4. Run pre-deploy checks
-graveyard check \
-  --tests ./test-results/ \
-  --image my-app:v1.2.3 \
-  --k8s-dir ./k8s/
-```
-
-**Example output:**
+If pip says `externally-managed-environment`, use `pipx install` instead of
+`pip install`.
 
 ```text
-────────────────────────────────────────────────────
-│             Graveyard — Deploy Check             │
-│              my-project → staging                │
-────────────────────────────────────────────────────
+  ❌ Incident Gates 3 incidents, 3 rules: 1 passed, 2 broken
+       ❌ At least 2 replicas (Deployment checkout has 1)
+          because of: Checkout was down during server maintenance [P1]
+       ❌ No image with the tag latest or without a tag (Deployment checkout uses shop/checkout:latest (tag latest))
+          because of: The rollback brought back the broken version [P2]
+       ✅ At least 100% of the tests pass (142/142 passed, 100%)
+          because of: A hotfix went out with a failing test [P2]
 
-  Config: .graveyard.yml
-
-  ✅ Incident Gates 1 incidents → 2 rules enforced
-  ✅ Tests          142/142 passed (100% — threshold: 98%)
-  ✅ Security       0 critical, 2 medium vulns (block on: CRITICAL)
-  ✅ K8s Config     namespace=staging — limits ✓, probes ✓
-  ✅ Cost Impact    Estimated $19.78/mo [AWS]
-
-  ────────────────────────────────────────────────
-  Checks: 5 passed, 0 warned, 0 failed, 0 skipped
-
-  📄 DDR Saved: deploy-records/20260430-153022-my-project-staging-go.md
-
-  ✅ GO FOR DEPLOYMENT
+  BLOCK: failed: Incident Gates, Kubernetes
 ```
 
----
+The demo needs no setup, uses no network and writes nothing into your folder.
 
-## 🧠 The Postmortem Rules Language
+## Why
 
-Graveyard parses any markdown file in `incidents/` that contains a fenced ` ```graveyard ` code block. Nine incident rule types are supported:
+After an incident, somebody writes "we should have checked X". Then the report is
+forgotten. In Graveyard, the report itself contains the check. When it blocks a
+deploy a year later, everybody can read why it is there.
+
+## An incident
+
+A Markdown file in the folder `incidents/`:
 
 ````markdown
-## Deploy Rules
+# Incident: Checkout was down during server maintenance
+# Date: 2025-03-15
+# Severity: P1
+
+The only copy of checkout ran on a server that was restarted.
 
 ```graveyard
-# 1. Block deployments on specific days/times
-- type: deploy_window
-  block_days: friday, saturday, sunday
-  block_after: "16:00"
-
-# 2. Override the global test pass-rate requirement
-- type: min_pass_rate
-  value: 99
-
-# 3. Require a third-party dependency to be healthy
-- type: dependency
-  url: https://api.stripe.com/healthcheck
-  name: Stripe External API
-
-# 4. Enforce minimum replicas for high availability
 - type: min_replicas
-  value: 3
-
-# 5. Block insecure container configurations
-- type: image_tag
-  block_latest: true
-
-# 6. Force security scanning thresholds
-- type: security_scan
-  required: true
-  block_on: CRITICAL
-  max_high: 0
-
-# 7. Run custom team verification scripts (database migrations, schemas, linters)
-- type: custom_command
-  name: "DB Migration backward-compatibility check"
-  run: "python scripts/check_migrations.py"
-
-# 8. Limit PR blast radius during sensitive deploy windows
-- type: blast_radius
-  max_lines: 500
-  max_files: 20
-  block_days: friday
-
-# 9. Verify critical environment variables are set before deploy
-- type: env_check
-  required_vars: DATABASE_URL, REDIS_URL
+  value: 2
 ```
 ````
 
-> **Looking for inspiration?** See [`examples/famous-incidents/`](./examples/famous-incidents/) for reconstructions of real-world public incidents (Knight Capital $460M loss, GitLab DB deletion, Cloudflare 2019, AWS S3, Facebook BGP, Atlassian 14-day outage) — each with the Deploy Rules that would have prevented them.
-
----
-
-## 🛠 Configuration (`.graveyard.yml`)
-
-`graveyard init` writes a sensible default for you. Or write your own:
-
-```yaml
-project: "my-app"
-environment: "production"
-
-checks:
-  tests:
-    enabled: true
-    min_pass_rate: 90       # Incident rules can push this higher
-
-  security:
-    enabled: true
-    block_on: CRITICAL
-
-  k8s:
-    enabled: true
-    namespace: default
-    require_limits: true
-    require_probes: true
-    min_replicas: 2
-
-  cost:
-    enabled: true
-    warn_threshold: 100
-    provider: aws           # aws | gcp | azure | hetzner | digitalocean | linode
+```bash
+graveyard init                 # create a config and an incident template
+graveyard validate             # find mistakes in your files
+graveyard check --k8s-dir k8s/ --tests results/
 ```
 
-Incident rules from `incidents/*.md` **override** these baselines on a per-deploy basis.
+| Answer | Meaning | Exit code |
+| --- | --- | --- |
+| `GO` | Something was checked, and nothing is broken. It also names what was not checked | 0 |
+| `CAUTION` | A person should look, for example at vulnerabilities below your limit | 0 |
+| `BLOCK` | A rule or a check is broken, or could not be proven | 1 |
+| no answer | The check could not start, for example because of a mistake in the config | 2 |
 
----
+## No proof, no GO
 
-## 📜 Deploy Decision Records (DDRs)
+A gate that says yes without looking is worse than no gate. So:
 
-Every `graveyard check` writes an immutable Markdown record to `deploy-records/`. This is your audit trail.
+- If nothing was checked, the answer is `BLOCK`.
+- If a rule needs test results, manifests or a scan and you did not give them,
+  the answer is `BLOCK`. The only exception is a `security_scan` rule with
+  `required: false`.
+- If a rule has a typing mistake, or stands outside of a block, the answer is
+  `BLOCK`.
+- A rule from an incident can make the gate stricter, never weaker.
 
-```markdown
-# Deploy Decision Record: my-project → staging
+Until version 0.7, several of these cases said `GO`. If you used it, please read
+the [changes](CHANGELOG.md) and update. A wrong `GO` is the worst bug that this
+tool can have, so please report every one.
 
-## 📝 Metadata
-- **Date:** 2026-04-30T15:30:22Z
-- **Decision:** `GO`
-- **Triggered By:** umer@srv670486
-- **Commit:** `abc123d` (Branch: `main`)
+## The rules
 
-## 🛡️ Checks Executed
-| Check | Status | Details |
-|---|---|---|
-| Tests | ✅ PASS | 142/142 passed (100.0% — threshold: 98%) |
+| Type | Fields | Needs |
+| --- | --- | --- |
+| `min_replicas` | `value` | `--k8s-dir` |
+| `image_tag` | `block_latest: true` | `--k8s-dir`, or `--image` (this also starts a scan) |
+| `min_pass_rate` | `value` in percent, skipped tests do not count | `--tests` (JUnit XML) |
+| `security_scan` | `block_on` (this severity and above), `max_high`, `required` (default true) | `--image` and [Trivy](https://trivy.dev) |
+| `deploy_window` | `block_days`, `block_after: 16:00`, `timezone` (default UTC) | |
+| `dependency` | `url`, `name`, `timeout` | network |
+| `env_check` | `required_vars: A, B` | the variables of the job that runs Graveyard and a file `.env` there, not those of your application |
+| `blast_radius` | `max_lines`, `max_files`, `block_days` | Git with the full history, and `--base` |
+| `custom_command` | `run`, `name`, `timeout` | it stops at the first line that fails, as `sh -e` does |
 
-## 🧠 Incident-Trained Policies Enforced
-| Policy | Source | Severity | Result |
-|---|---|---|---|
-| No deploys on friday after 16:00 | Friday Cache Stampede | P2 | ✅ |
+`custom_command` is often the best rule: write a small test for exactly the
+thing that broke, and run it. `examples/` shows what such checks could and could
+not have stopped in [six famous outages](examples/README.md).
+
+`blast_radius` compares all commits of a pull request, or one push. For everything
+else, give the last deployed commit with `--base`.
+
+Incidents are all `.md` and `.markdown` files in the folder and below it. Only
+`README.md` and `TEMPLATE.md` directly in the folder do not count.
+
+Rendered manifests are needed for Helm and Kustomize:
+
+```bash
+kubectl kustomize deploy/ > rendered.yaml && graveyard check --k8s-dir rendered.yaml
+helm template my-app ./chart > rendered.yaml && graveyard check --k8s-dir rendered.yaml
 ```
 
-Commit these to git, upload as CI artifacts, or pipe to your SOC 2 evidence system. They're plain Markdown — your auditors will love you.
+Graveyard knows Deployment, StatefulSet, ReplicaSet, ReplicationController,
+DaemonSet, Job, CronJob, Pod and the Rollout of Argo. If another kind also starts
+containers, it is named, and the rules about manifests are not proven. Pods that
+belong to a Deployment, and the tests of a Helm chart, are left out.
 
----
+Besides your rules, Graveyard checks a few basics such as replicas, limits and
+probes. [`.graveyard.example.yml`](.graveyard.example.yml) lists every setting.
 
-## 🔌 CI/CD Integration
+## In an emergency
 
-### GitHub Actions
+There is no switch that ignores the rules. Remove the one rule in a commit that
+somebody reviews, or deploy without Graveyard and write down why. Put the rule
+back afterwards.
+
+## In a pipeline
+
+GitHub Actions:
 
 ```yaml
-- uses: actions/checkout@v4
-- name: Run Graveyard Deploy Gates
-  uses: mumernadeem/graveyard@master
+- uses: actions/checkout@v7
   with:
-    config: .graveyard.yml
-    tests: test-results/
+    fetch-depth: 0   # only needed for blast_radius
+- id: gate
+  uses: mumernadeem/graveyard@master   # better: a commit
+  with:
+    tests: results/
     k8s-dir: k8s/
 ```
 
-### GitLab CI
+The step fails on `BLOCK`. `steps.gate.outputs.decision` has the answer.
 
-```yaml
-include:
-  - remote: 'https://raw.githubusercontent.com/mumernadeem/graveyard/master/gitlab-ci-template.yml'
-```
+GitLab CI: see [`gitlab-ci-template.yml`](gitlab-ci-template.yml).
 
-### Anywhere else
+Docker, with Trivy inside:
 
 ```bash
-pip install git+https://github.com/mumernadeem/graveyard.git
-graveyard check --tests ./results --k8s-dir ./k8s --output json
+docker build -t graveyard .
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/project" graveyard check --k8s-dir k8s/
 ```
 
-JSON output (`--output json`) is non-zero exit on BLOCK, perfect for any pipeline.
-
----
-
-## 🤖 AI Agents (MCP)
-
-AI agents now write manifests and trigger deploys. `graveyard mcp` gives them the same gates as people, over the [Model Context Protocol](https://modelcontextprotocol.io).
+## For AI agents
 
 ```bash
-# run inside your project
 claude mcp add graveyard -- graveyard mcp
 ```
 
-| Tool | What the agent gets |
-|---|---|
-| `list_deploy_rules` | Every rule, with the incident that caused it |
-| `check_deploy` | GO, CAUTION or BLOCK with reasons, plus a Deploy Decision Record |
-| `draft_incident_rules` | A draft postmortem with deploy rules, for a person to review |
+An agent can then list the rules, check a deploy and draft an incident file. It
+cannot run `custom_command` rules unless you start the server with
+`--allow-commands`. This helps an agent, but it does not stop one that ignores
+the tool. Keep the check in your pipeline.
 
-**Safe by default.** An agent can write files, so it could write a `custom_command` rule and then trigger it. Those rules are not run for agents. They return CAUTION and ask for a person, unless you start the server with `--allow-commands`. Paths outside the project are refused.
+## Is this the right tool for you?
 
----
+Probably not, if you want
 
-## 🧪 Built-in CLI Commands
+- rules that also hold when somebody goes around your pipeline: use [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
+  or [Kyverno](https://kyverno.io) in the cluster. Graveyard runs only where you
+  call it, and somebody who can change the repository can change a rule.
+- only deploy windows: [Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/) has them.
+- hundreds of best practices: use [Checkov](https://www.checkov.io) or
+  [Trivy](https://trivy.dev).
 
-| Command | What it does |
-|---|---|
-| `graveyard check` | Run all enabled checks against the current project |
-| `graveyard demo` | 30-second demo using built-in sample data — zero setup |
-| `graveyard learn` | Convert any unstructured postmortem (file or text) into deploy gates via AI or smart heuristics |
-| `graveyard rules` | List all active incident rules, their source postmortems, and severities |
-| `graveyard mcp` | Serve the deploy gates to AI agents such as Claude Code (MCP over stdio) |
-| `graveyard init` | Detect your stack (Python/Node/Go, K8s, GitHub Actions, etc.) and write a starter config |
-| `graveyard validate` | Lint `.graveyard.yml` and all incident files for typos, unknown rule types, invalid values |
+Graveyard is for small teams that want to keep the reason together with the
+rule. It works beside these tools.
 
----
+## Good to know
 
-## 📚 Documentation
+- Every check writes a record into `deploy-records/`. These are normal files that
+  can be changed. For an audit, keep them as CI artifacts. They contain the name of
+  the person, the commit, every result, and the first line that a failed
+  `custom_command` printed. Everybody who can read a repository can download its
+  artifacts, so a command must not print secrets.
+- `custom_command` runs commands from your repository. Treat a pull request that
+  changes `incidents/` like one that changes code, and do not run the check with
+  secrets for pull requests from strangers.
+- `graveyard learn report.txt` drafts an incident file. It only looks for clear
+  words, works offline, and needs a person to finish it.
+- Python 3.9 or newer. pip also installs PyYAML and tzdata.
 
-- [Examples: Famous Incidents](examples/famous-incidents/) — real-world postmortems with Deploy Rules
-- [Contributing](CONTRIBUTING.md) — how to add rule types, fix bugs, or contribute new incident reconstructions
-- [Architecture](CONTRIBUTING.md#architecture) — how the codebase is organised
+## License
 
----
-
-## 🔧 Dependencies
-
-Graveyard's CLI runs on **Python 3.9+ standard library**. That's it.
-
-Optional integrations (only used if you enable the corresponding check):
-- **Trivy** — for `security` checks against container images. Install: [aquasecurity/trivy](https://github.com/aquasecurity/trivy)
-- **PyYAML** — preferred over the bundled minimal YAML parser if installed (`pip install pyyaml`)
-
----
-
-## 🤝 Contributing
-
-PRs welcome — especially new rule types, postmortem-format improvements, and reconstructions of public incidents. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## 📄 License
-
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md).

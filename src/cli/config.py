@@ -1,279 +1,132 @@
 """
-Graveyard configuration loader.
-Reads .graveyard.yml from the current directory and merges with defaults.
+The settings in .graveyard.yml.
 """
 import copy
 import os
 import sys
 
-from fileio import read_text
+import yaml
 
-try:
-    import yaml
-except ImportError:
-    # Fallback: minimal YAML parser for simple configs (no external dependency)
-    yaml = None
+from fileio import PlainLoader, read_text, why
+from rules import SEVERITIES, RuleError, percent
 
-
-# ─── Default configuration ───────────────────────────────────────────────
 DEFAULTS = {
     "project": "unnamed-project",
     "environment": "production",
     "checks": {
-        "tests": {
-            "enabled": True,
-            "min_pass_rate": 95,
-            "min_coverage": 80,
-        },
-        "security": {
-            "enabled": True,
-            "block_on": "CRITICAL",
-            "warn_on": "HIGH",
-            "max_high": 5,
-        },
-        "k8s": {
-            "enabled": True,
-            "namespace": "default",
-            "require_limits": True,
-            "require_probes": True,
-            "min_replicas": 2,
-        },
-        "dependencies": {
-            "enabled": True,
-            "urls": [],
-            "warn_latency": 3,
-        },
-        "compliance": {
-            "enabled": True,
-        },
-        "cost": {
-            "enabled": True,
-            "warn_threshold": 50,
-        },
+        "incidents": {"dir": "incidents"},
+        "tests": {"enabled": True, "min_pass_rate": 95},
+        "security": {"enabled": True, "block_on": "CRITICAL", "warn_on": "HIGH", "max_high": 5},
+        "k8s": {"enabled": True, "namespace": None, "require_limits": True, "require_probes": True,
+                "min_replicas": 2, "block_latest": True},
+        "dependencies": {"enabled": True, "urls": [], "warn_latency": 3},
+        "cost": {"enabled": True, "warn_threshold": 50, "provider": "blended", "currency": None, "node_monthly": None,
+                 "node_vcpus": None, "node_ram_gb": None, "vcpu_hour": None, "gb_ram_hour": None},
     },
 }
+PROVIDERS = ("aws", "gcp", "azure", "hetzner", "digitalocean", "linode", "blended", "custom")
+NEVER_WORKED = {("tests", "min_coverage"): "checks.tests.min_coverage was never checked. Remove it",
+                ("compliance", None): "checks.compliance never did anything. Remove it"}
 
 
-def _deep_merge(base, override):
-    """Recursively merge override dict into base dict. Override wins on conflicts."""
-    result = base.copy()
-    for key, value in override.items():
-        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = _deep_merge(result[key], value)
-        else:
-            result[key] = value
-    return result
+class ConfigError(ValueError):
+    """The config cannot be used. The text lists every problem."""
 
 
-def _parse_simple_yaml(filepath):
-    """
-    Minimal YAML parser for flat/nested configs when PyYAML is not installed.
-    Handles: key: value, nested dicts, lists of scalars, and lists of dicts.
-    NOT a full YAML parser — just enough for .graveyard.yml.
-    """
-    lines = read_text(filepath).splitlines(keepends=True)
-
-    return _parse_yaml_lines(lines, 0, 0)[0]
+def _is_number(value, least=0, most=None):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= least and (most is None or value <= most)
 
 
-def _parse_yaml_lines(lines, start_idx, base_indent):
-    """Recursively parse YAML lines starting from start_idx at given indent level."""
-    result = {}
-    i = start_idx
-    current_list_key = None
-
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.rstrip()
-
-        # Skip empty lines and comments
-        if not stripped or stripped.lstrip().startswith("#"):
-            i += 1
-            continue
-
-        indent = len(line) - len(line.lstrip())
-        content = stripped.lstrip()
-
-        # If we've gone back to a lower indent, we're done with this block
-        if indent < base_indent and i > start_idx:
-            break
-
-        # List item
-        if content.startswith("- "):
-            list_content = content[2:].strip()
-
-            if current_list_key and current_list_key in result:
-                if not isinstance(result[current_list_key], list):
-                    result[current_list_key] = []
-
-                if ": " in list_content:
-                    # First key-value of a dict in a list
-                    k, v = list_content.split(": ", 1)
-                    new_item = {k.strip(): _cast_value(v.strip())}
-
-                    # Look ahead for more key-values at deeper indent
-                    list_item_indent = indent + 2
-                    j = i + 1
-                    while j < len(lines):
-                        next_line = lines[j]
-                        next_stripped = next_line.rstrip()
-                        if not next_stripped or next_stripped.lstrip().startswith("#"):
-                            j += 1
-                            continue
-                        next_indent = len(next_line) - len(next_line.lstrip())
-                        next_content = next_stripped.lstrip()
-                        if next_indent >= list_item_indent and not next_content.startswith("- "):
-                            if ": " in next_content:
-                                nk, nv = next_content.split(": ", 1)
-                                new_item[nk.strip()] = _cast_value(nv.strip())
-                            j += 1
-                        else:
-                            break
-                    result[current_list_key].append(new_item)
-                    i = j
-                    continue
-                else:
-                    result[current_list_key].append(_cast_value(list_content))
-            i += 1
-            continue
-
-        # Key: value pair
-        if ": " in content:
-            key, value = content.split(": ", 1)
-            key = key.strip()
-            value = value.strip()
-            result[key] = _cast_value(value)
-            current_list_key = None
-            i += 1
-            continue
-
-        # Key with no value (nested dict or empty list)
-        if content.endswith(":"):
-            key = content[:-1].strip()
-
-            # Peek at next non-empty line to decide if it's a list or dict
-            j = i + 1
-            child_indent = None
-            is_list = False
-            while j < len(lines):
-                peek_line = lines[j]
-                peek_stripped = peek_line.rstrip()
-                if peek_stripped and not peek_stripped.lstrip().startswith("#"):
-                    child_indent = len(peek_line) - len(peek_line.lstrip())
-                    is_list = peek_stripped.lstrip().startswith("- ")
-                    break
-                j += 1
-
-            if child_indent is not None and child_indent > indent:
-                if is_list:
-                    result[key] = []
-                    current_list_key = key
-                    i += 1
-                    continue
-                else:
-                    child_result, next_i = _parse_yaml_lines(lines, i + 1, child_indent)
-                    result[key] = child_result
-                    current_list_key = None
-                    i = next_i
-                    continue
-            else:
-                result[key] = {}
-                current_list_key = None
-
-        i += 1
-
-    return result, i
-
-
-def _cast_value(value):
-    """Convert string values to appropriate Python types."""
-    # Strip surrounding quotes (single or double)
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
-        return value[1:-1]
-    if value.lower() == "true":
-        return True
-    if value.lower() == "false":
-        return False
-    if value == "[]":
-        return []
-    try:
-        return int(value)
-    except ValueError:
-        pass
-    try:
-        return float(value)
-    except ValueError:
-        pass
-    return value
-
-
-def load_config(config_path=None):
-    """
-    Load Graveyard configuration.
-
-    Priority:
-    1. Explicit config_path argument
-    2. .graveyard.yml in current directory
-    3. Default configuration
-
-    Returns a merged config dict.
-    """
-    # Determine config file path
-    if config_path is None:
-        config_path = os.path.join(os.getcwd(), ".graveyard.yml")
-
-    # If no config file exists, use defaults
-    # Callers mutate the returned config (incident overrides, extra
-    # dependencies), so always hand out a private deep copy of DEFAULTS.
-    if not os.path.exists(config_path):
-        return copy.deepcopy(DEFAULTS), False  # (config, was_file_found)
-
-    # Read and parse the config file
-    try:
-        if yaml:
-            user_config = yaml.safe_load(read_text(config_path)) or {}
-        else:
-            user_config = _parse_simple_yaml(config_path)
-    except UnicodeDecodeError as e:
-        # Never gate a deploy on defaults because the real config is unreadable.
-        print(f"\033[91mCannot decode config file '{config_path}': {e}\033[0m")
-        print("Save the file as UTF-8 and re-run.")
-        sys.exit(2)
-    except Exception as e:
-        print(f"\033[91mError reading config file '{config_path}': {e}\033[0m")
-        print("Using default configuration.")
-        return copy.deepcopy(DEFAULTS), False
-
-    # Validate basic structure
-    if not isinstance(user_config, dict):
-        print(f"\033[91mInvalid config file: expected a YAML mapping, got {type(user_config).__name__}\033[0m")
-        print("Using default configuration.")
-        return copy.deepcopy(DEFAULTS), False
-
-    # Merge user config with defaults (user wins on conflicts)
-    merged = _deep_merge(copy.deepcopy(DEFAULTS), user_config)
-    return merged, True
-
-
-def get_check_config(config, check_name):
-    """Get the config for a specific check, with defaults applied.
-
-    Returns the check's config dict if it exists, or a sentinel
-    ``{"enabled": False}`` for checks not present in the config so that
-    downstream code can safely call ``is_check_enabled()`` and skip.
-    """
+def find_problems(config):
+    """Return (errors, notes) for a config as written by a person."""
+    if not isinstance(config, dict):
+        return ["the file must contain settings such as 'project: my-app'"], []
+    errors, notes = [], []
+    errors += [f"unknown setting '{key}'" for key in config if key not in DEFAULTS]
     checks = config.get("checks", {})
-    if check_name in checks:
-        return checks[check_name]
-    return {"enabled": False}
+    if not isinstance(checks, dict):
+        return [*errors, "'checks' must contain the checks"], notes
+    for name, cfg in checks.items():
+        cfg = {} if cfg is None else cfg  # all settings below it are comments
+        if (name, None) in NEVER_WORKED:
+            notes.append(NEVER_WORKED[name, None])
+            continue
+        if name not in DEFAULTS["checks"] or not isinstance(cfg, dict):
+            errors.append(f"checks.{name}: unknown check" if name not in DEFAULTS["checks"] else f"checks.{name} has no settings")
+            continue
+        for key, value in cfg.items():
+            where = f"checks.{name}.{key}"
+            if (name, key) in NEVER_WORKED:
+                notes.append(NEVER_WORKED[name, key])
+            elif (name, key) == ("incidents", "enabled"):
+                errors.append(f"{where}: incident rules cannot be switched off here. Remove the rule from the incident instead")
+            elif key not in DEFAULTS["checks"][name]:
+                errors.append(f"unknown setting '{where}'")
+            elif key in ("enabled", "require_limits", "require_probes", "block_latest"):
+                if not isinstance(value, bool):
+                    errors.append(f"{where} must be true or false")
+            elif key == "block_on" or (key == "warn_on" and value is not None):
+                if str(value).upper() not in SEVERITIES:
+                    errors.append(f"{where} must be one of {', '.join(SEVERITIES)}")
+            elif key == "min_pass_rate":
+                try:
+                    percent(value if _is_number(value) else "x")
+                except RuleError as e:
+                    errors.append(f"{where}: {e}")
+            elif key == "provider":
+                if str(value).lower() not in PROVIDERS:
+                    errors.append(f"{where} must be one of {', '.join(PROVIDERS)}")
+            elif key == "urls":
+                if not isinstance(value, list) or not all(
+                        isinstance(u, str) and u.startswith("http") or
+                        isinstance(u, dict) and str(u.get("url", "")).startswith("http") for u in value):
+                    errors.append(f"{where} must be a list, and every entry needs a 'url' that starts with http")
+            elif key in ("min_replicas", "max_high", "warn_latency", "warn_threshold", "node_monthly", "node_vcpus",
+                         "node_ram_gb", "vcpu_hour", "gb_ram_hour"):
+                if not _is_number(value):
+                    errors.append(f"{where} must be a number")
+            elif not isinstance(value, str) or not value.strip():
+                errors.append(f"{where} must be a text")
+    return errors, notes
 
 
-def is_check_enabled(config, check_name):
-    """Check if a specific check is enabled in the config.
-
-    If the check exists in the config but has no explicit ``enabled`` key,
-    it defaults to ``True``.  If the check is entirely absent from the
-    config, it is treated as disabled (``False``).
+def load_config(path=None):
     """
-    check_cfg = get_check_config(config, check_name)
-    return check_cfg.get("enabled", True)
+    Load the settings and fill the rest with defaults. Returns (config, was a file found).
+    Raises ConfigError if the file is wrong: a gate must not run with other settings than
+    the ones somebody wrote down.
+    """
+    config = copy.deepcopy(DEFAULTS)
+    file = path or ".graveyard.yml"
+    if not path and not os.path.exists(file) and os.path.exists(".graveyard.yaml"):
+        raise ConfigError("rename .graveyard.yaml to .graveyard.yml, otherwise nobody reads it")
+    if not os.path.exists(file):
+        if path:
+            raise ConfigError(f"{path} does not exist")
+        return config, False
+    try:
+        written = yaml.load(read_text(file), Loader=PlainLoader)  # noqa: S506 - based on SafeLoader
+    except (yaml.YAMLError, ValueError, OSError, RecursionError) as e:
+        raise ConfigError(f"{file} cannot be read (is it YAML, saved as UTF-8?): {why(e)}") from e
+    written = {} if written is None else written
+    errors, notes = find_problems(written)
+    if errors:
+        raise ConfigError(f"{file}: " + "; ".join(errors))
+    for note in notes:
+        print(f"Note: {file}: {note}", file=sys.stderr)
+    for key, value in written.items():
+        if key != "checks":
+            config[key] = str(value)
+    for name, cfg in (written.get("checks") or {}).items():
+        if name in config["checks"]:
+            config["checks"][name].update({k: v for k, v in (cfg or {}).items() if k in DEFAULTS["checks"][name]})
+    folder = ((written.get("checks") or {}).get("incidents") or {}).get("dir")
+    if folder and not os.path.isdir(folder):
+        raise ConfigError(f"{file}: the folder '{folder}' for incidents does not exist")
+    beside = os.path.join(os.path.dirname(file), "incidents")
+    if not folder and not os.path.isdir("incidents") and os.path.isdir(beside):
+        raise ConfigError(f"{file}: nobody would read the incidents in {beside}. Write this folder as 'dir' below checks.incidents")
+    for key in ("block_on", "warn_on"):
+        if config["checks"]["security"][key]:
+            config["checks"]["security"][key] = str(config["checks"]["security"][key]).upper()
+    return config, True
