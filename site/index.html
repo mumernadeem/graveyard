@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Graveyard</title>
+<meta name="description" content="Write a rule into the report of an incident. Graveyard checks it before every deploy. Try it in your browser.">
+<meta property="og:title" content="Graveyard: no proof, no GO">
+<meta property="og:description" content="Write a rule into the report of an incident. Graveyard checks it before every deploy. Try it in your browser.">
+<meta property="og:type" content="website">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="band hero">
+  <nav>
+    <a class="name" href="#top" id="top"><img src="icon.svg" alt="" width="28" height="28">Graveyard</a>
+    <span><a href="#try">Try it</a> <a href="#use">Use it</a> <a href="https://github.com/mumernadeem/graveyard">GitHub</a></span>
+  </nav>
+  <h1>Bury every incident with a rule that outlives it</h1>
+  <p class="lead">Write the rule into the report of the incident. Graveyard checks it before every deploy, and tells you which incident it comes from.</p>
+  <p class="install"><code id="install">pip install git+https://github.com/mumernadeem/graveyard.git</code><button type="button" id="copy">Copy</button></p>
+
+  <div class="scene">
+    <svg class="land" viewBox="0 0 1200 360" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fc0a9"/><stop offset="1" stop-color="#6ea68c"/></linearGradient>
+        <linearGradient id="near" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#357355"/><stop offset="1" stop-color="#1f4e3b"/></linearGradient>
+        <pattern id="fence" width="34" height="120" patternUnits="userSpaceOnUse" y="128">
+          <path d="M17 0l6 14h-4v106h-4V14h-4z" fill="#274a41"/><path d="M0 34h34M0 96h34" stroke="#274a41" stroke-width="4"/>
+        </pattern>
+      </defs>
+      <circle cx="930" cy="92" r="54" fill="#fff3c4"/>
+      <path d="M0 190C180 110 330 150 520 176S900 90 1200 168V360H0z" fill="url(#far)"/>
+      <rect y="128" width="1200" height="120" fill="url(#fence)"/>
+      <path d="M0 246C220 196 420 226 640 232S1010 196 1200 232V360H0z" fill="url(#near)"/>
+    </svg>
+    <div class="stones" id="stones">
+      <button type="button" data-example="one-copy"><small>15 March 2025</small><b>Checkout was down during server maintenance</b><span>At least 2 replicas</span></button>
+      <button type="button" data-example="latest"><small>20 June 2025</small><b>The rollback brought back the broken version</b><span>No image called latest</span></button>
+      <button type="button" data-example="no-proof"><small>3 September 2025</small><b>A hotfix went out with a failing test</b><span>All tests pass</span></button>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="band" id="try">
+  <h2>Try it here</h2>
+  <p>This is the real program, running in your browser. Your text stays on your device. The incidents are made-up examples. Rules that need a scan, Git, the network or your own command work only on a computer.</p>
+  <div class="examples" id="examples" role="group" aria-label="Examples"></div>
+  <div class="desk">
+    <div>
+      <label for="incident">Report of the incident</label>
+      <textarea id="incident" spellcheck="false" autocapitalize="off" autocomplete="off" rows="13"></textarea>
+      <label for="manifest">What you want to deploy</label>
+      <textarea id="manifest" spellcheck="false" autocapitalize="off" autocomplete="off" rows="17"></textarea>
+    </div>
+    <div class="answer">
+      <button type="button" id="check" class="main">Check this deploy</button>
+      <p id="state" role="status">The first check loads Python, about 7 MB.</p>
+      <div id="result" data-answer="">
+        <strong id="verdict"></strong>
+        <pre id="output" tabindex="0"></pre>
+      </div>
+      <noscript><p>The examples need JavaScript. You can also run <code>graveyard demo</code> on your computer.</p></noscript>
+    </div>
+  </div>
+</section>
+
+<section class="band proof">
+  <div>
+    <h2>No proof, no GO</h2>
+    <p>A gate that says yes without looking is worse than no gate. Until version 0.7, this one did exactly that. <a href="https://dev.to/mumernadeem/my-deploy-gate-said-go-when-it-had-checked-nothing-2ka3">Read what went wrong</a>.</p>
+  </div>
+  <table>
+    <thead><tr><th>The case</th><th>0.7</th><th>0.8</th></tr></thead>
+    <tbody>
+      <tr><td>Nothing was checked at all</td><td class="go">GO</td><td class="block">BLOCK</td></tr>
+      <tr><td>A required security scan never ran</td><td class="go">GO</td><td class="block">BLOCK</td></tr>
+      <tr><td>A rule has a typing mistake in its name</td><td class="go">GO</td><td class="block">BLOCK</td></tr>
+      <tr><td>The image is "shop/web:latest", in quotes</td><td class="go">GO</td><td class="block">BLOCK</td></tr>
+      <tr><td>The manifest does not say how many replicas</td><td class="go">GO</td><td class="block">BLOCK</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="band" id="use">
+  <h2>Use it in your pipeline</h2>
+  <div class="steps">
+    <div>
+      <h3>Write the rule into the report</h3>
+      <p>A Markdown file in the folder <code>incidents/</code>, next to your code.</p>
+<pre>
+# Incident: Checkout was down
+# Severity: P1
+
+```graveyard
+- type: min_replicas
+  value: 2
+```
+</pre>
+    </div>
+    <div>
+      <h3>Check it before the deploy</h3>
+      <p>GitHub Actions. GitLab, Docker and a plain command work too.</p>
+<pre>
+- uses: actions/checkout@v7
+- uses: mumernadeem/graveyard@v0.8.0
+  with:
+    tests: results/
+    k8s-dir: k8s/
+</pre>
+    </div>
+  </div>
+  <p>There are nine types of rules: replicas, image tags, test results, security scans, deploy windows, dependencies, variables, the size of a change, and your own command. <a href="https://github.com/mumernadeem/graveyard#the-rules">See all rules</a>.</p>
+</section>
+
+<section class="band fit">
+  <h2>Is it the right tool for you?</h2>
+  <div class="steps">
+    <div><h3>Yes, for a small team</h3><p>You want to keep the reason together with the rule, so that nobody has to ask in a year why a check is there.</p></div>
+    <div><h3>No, if the rule must hold for everybody</h3><p>Graveyard runs only where you call it. Use <a href="https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/">ValidatingAdmissionPolicy</a> or <a href="https://kyverno.io">Kyverno</a> in the cluster for that. For hundreds of best practices, use <a href="https://www.checkov.io">Checkov</a> or <a href="https://trivy.dev">Trivy</a>.</p></div>
+  </div>
+</section>
+</main>
+
+<footer class="band">
+  <p>Open source, MIT license. <a href="https://github.com/mumernadeem/graveyard">Code on GitHub</a>, <a href="https://github.com/mumernadeem/graveyard/blob/master/CHANGELOG.md">changes</a>, <a href="https://github.com/mumernadeem/graveyard/issues">report a wrong GO</a>.</p>
+  <p>By the maker of the <a href="https://version-time-machine.duckdns.org">version time machine</a>.</p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

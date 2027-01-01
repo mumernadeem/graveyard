@@ -1,0 +1,10 @@
+# The website https://graveyard-gate.duckdns.org. Argo CD follows this folder on the branch "master".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: graveyard
+resources:
+  - website.yaml
+configMapGenerator:
+  # The name gets a new ending when a file changes, so new pods start with the new files.
+  - name: site
+    files: [Caddyfile, index.html, style.css, app.js, worker.js, examples.json, icon.svg]
