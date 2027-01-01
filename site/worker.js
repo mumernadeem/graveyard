@@ -1,7 +1,7 @@
 // Runs the released Graveyard in the browser. Nothing is sent to a server.
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 
-const SOURCE = "https://cdn.jsdelivr.net/gh/mumernadeem/graveyard@v0.8.0/src/cli/";
+const SOURCE = "https://cdn.jsdelivr.net/gh/mumernadeem/graveyard@v0.8.1/src/cli/";
 const FILES = ["graveyard", "config", "ddr_writer", "fileio", "rules", "version", "checks/__init__", "checks/cost_check",
   "checks/dependency_check", "checks/incident_check", "checks/k8s_check", "checks/security_check", "checks/test_check"];
 

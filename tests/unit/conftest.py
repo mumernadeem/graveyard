@@ -7,6 +7,7 @@ CLI = os.path.join(os.path.dirname(__file__), "..", "..", "src", "cli")
 sys.path.insert(0, CLI)
 
 import graveyard  # noqa: E402
+from config import DEFAULTS  # noqa: E402
 
 DEPLOYMENT = """apiVersion: apps/v1
 kind: Deployment
@@ -69,7 +70,17 @@ def manifest(tmp_path):
 
 
 @pytest.fixture
-def check(capsys):
+def check(strict_check, tmp_path, monkeypatch):
+    """Like strict_check, but without a folder for incidents, this is no reason to block. For tests of the other checks."""
+    def run(*args):
+        if not (tmp_path / "incidents").exists():
+            monkeypatch.setitem(DEFAULTS["checks"]["incidents"], "required", False)
+        return strict_check(*args)
+    return run
+
+
+@pytest.fixture
+def strict_check(capsys):
     """Run `graveyard check` like a person does. Returns (exit code, decision, printed text)."""
     def run(*args):
         with pytest.raises(SystemExit) as end:

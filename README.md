@@ -71,6 +71,9 @@ graveyard check --k8s-dir k8s/ --tests results/
 A gate that says yes without looking is worse than no gate. So:
 
 - If nothing was checked, the answer is `BLOCK`.
+- If no rule from an incident is found, for example because the folder is wrong,
+  the answer is `BLOCK`. If your project has no incidents yet, write
+  `required: false` below `checks.incidents` in the config.
 - If a rule needs test results, manifests or a scan and you did not give them,
   the answer is `BLOCK`. The only exception is a `security_scan` rule with
   `required: false`.
@@ -78,7 +81,8 @@ A gate that says yes without looking is worse than no gate. So:
   `BLOCK`.
 - A rule from an incident can make the gate stricter, never weaker.
 
-Until version 0.7, several of these cases said `GO`. If you used it, please read
+Until version 0.7, most of these cases said `GO`, and until 0.8.0 the case
+without any rule. If you used it, please read
 the [changes](CHANGELOG.md) and update. A wrong `GO` is the worst bug that this
 tool can have, so please report every one.
 

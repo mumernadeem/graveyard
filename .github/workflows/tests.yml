@@ -98,7 +98,7 @@ jobs:
       - name: The website must pass its own gate
         run: |
           kubectl kustomize site > "$RUNNER_TEMP/site.yaml"
-          graveyard check --k8s-dir "$RUNNER_TEMP/site.yaml"
+          graveyard check --config tests/ci-config.yml --k8s-dir "$RUNNER_TEMP/site.yaml"
       - name: It starts with the same limits as in Kubernetes
         run: |
           image=$(sed -n 's/^ *image: //p' site/website.yaml)

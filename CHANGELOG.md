@@ -1,5 +1,21 @@
 # Changes
 
+## 0.8.1
+
+**Wrong answer.** If no rule from an incident was found, for example because the
+folder was missing, empty or in another place, 0.8.0 still said `GO` when the other
+checks were fine. Now this is `BLOCK`. A project that has no incidents yet must say so
+in its config:
+
+```yaml
+checks:
+  incidents:
+    required: false
+```
+
+Comments on the article about 0.8 led to this repair. One of them also suggested
+changing every field of every rule on purpose. This is a test now.
+
 ## 0.8.0
 
 **Wrong answers.** Until 0.7, the answer could be `GO` although a rule was broken,

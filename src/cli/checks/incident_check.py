@@ -297,14 +297,18 @@ def enforce_rules(incidents, facts, now=None):
     return results
 
 
-def run_incident_check(incidents, facts, now=None):
-    """Check all rules and sum them up."""
+def run_incident_check(incidents, facts, now=None, settings=None):
+    """Check all rules and sum them up. No rule at all blocks, because then the folder is probably wrong."""
+    settings = settings or {"dir": "incidents", "required": True}
     results = enforce_rules(incidents, facts, now)
     without = sum(not i["rules"] and not i["errors"] for i in incidents)
     note = f" ({without} without rules)" if without else ""
     if not results:
-        return {"status": "SKIP", "message": f"{len(incidents)} incidents{note}, no rules" if incidents else "No incidents found",
-                "enforced_rules": []}
+        found = f"{len(incidents)} incidents{note}, no rules" if incidents else "No incidents found"
+        if not settings["required"]:
+            return {"status": "SKIP", "message": found, "enforced_rules": []}
+        return {"status": "FAIL", "enforced_rules": [], "message":
+                f"{found} in '{settings['dir']}'. If that is right, write 'required: false' below checks.incidents in the config"}
     count = {s: sum(r["status"] == s for r in results) for s in ("PASS", "FAIL", "WARN", "SKIP")}
     status = "FAIL" if count["FAIL"] else "WARN" if count["WARN"] else "PASS" if count["PASS"] else "SKIP"
     words = [f"{count[s]} {w}" for s, w in (("PASS", "passed"), ("FAIL", "broken"), ("WARN", "for a person"),

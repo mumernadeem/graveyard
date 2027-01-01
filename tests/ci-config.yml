@@ -3,5 +3,7 @@ project: ci-smoke-test
 environment: ci
 
 checks:
+  incidents:
+    required: false      # these tests are about the other checks
   tests:
     min_pass_rate: 90

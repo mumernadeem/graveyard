@@ -9,6 +9,7 @@ environment: production
 checks:
   incidents:
     # dir: incidents     # counted from the folder where you start the check. It must exist
+    required: true       # no rule found blocks. Write false only if this project has no incidents yet
 
   tests:                 # needs --tests
     enabled: true

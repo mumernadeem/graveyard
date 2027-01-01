@@ -12,7 +12,7 @@
 	header {
 		# The check runs in the browser and loads Python and Graveyard from jsDelivr.
 		# Nothing else may run. The versions are the same as in worker.js.
-		Content-Security-Policy "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/pyodide/v314.0.8/ 'wasm-unsafe-eval'; worker-src 'self' https://cdn.jsdelivr.net/pyodide/v314.0.8/; connect-src 'self' https://cdn.jsdelivr.net/pyodide/v314.0.8/ https://cdn.jsdelivr.net/gh/mumernadeem/graveyard@v0.8.0/; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/pyodide/v314.0.8/ 'wasm-unsafe-eval'; worker-src 'self' https://cdn.jsdelivr.net/pyodide/v314.0.8/; connect-src 'self' https://cdn.jsdelivr.net/pyodide/v314.0.8/ https://cdn.jsdelivr.net/gh/mumernadeem/graveyard@v0.8.1/; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 		Cache-Control "no-cache"

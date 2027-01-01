@@ -90,7 +90,8 @@ def run_checks(config, tests=None, image=None, k8s_dir=None, base=None, offline=
     facts = {"tests": test_result, "security": scan_result, "k8s": k8s_result, "image": image, "base": base,
              "offline": offline, "allow_commands": allow_commands}
     return {
-        "Incident Gates": run_incident_check(incidents, facts, now), "Tests": test_result, "Security": scan_result, "Kubernetes": k8s_result,
+        "Incident Gates": run_incident_check(incidents, facts, now, settings["incidents"]),
+        "Tests": test_result, "Security": scan_result, "Kubernetes": k8s_result,
         "Dependencies": dependency_result, "Cost Estimate": run("cost", run_cost_check, k8s_result.get("workloads")),
     }
 

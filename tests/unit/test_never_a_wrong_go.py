@@ -99,8 +99,8 @@ def test_a_rule_outside_of_a_good_block_blocks(check, manifest, tmp_path, text):
     assert decision == "BLOCK" and "outside of a block" in printed
 
 
-def test_other_text_with_type_is_no_mistake(check, manifest, tmp_path):
-    (tmp_path / "incidents").mkdir()
+def test_other_text_with_type_is_no_mistake(check, incident, manifest, tmp_path):
+    incident("- type: min_replicas\n  value: 2")
     (tmp_path / "incidents/x.md").write_text("# Incident: X\n\n```yaml\n- type: Ready\n```\nThe graveyard shift was on call.\n", encoding="utf-8")
     assert check("--k8s-dir", manifest())[1] == "GO"
 
@@ -527,6 +527,30 @@ def test_incidents_beside_a_config_in_another_folder_are_not_forgotten(check, te
 @pytest.mark.parametrize("option", ["--tests", "--k8s-dir", "--image", "--namespace", "--base", "--config"])
 def test_an_empty_option_stops_the_check(check, option):
     assert check(option, "")[0] == 2
+
+
+@pytest.mark.parametrize("report", [None, "", "# Incident: Only text\n"])
+@pytest.mark.parametrize("config", ["project: x", "checks: {incidents: {required: true}}"])
+def test_no_rule_at_all_is_not_a_go(strict_check, manifest, tmp_path, report, config):
+    (tmp_path / ".graveyard.yml").write_text(config, encoding="utf-8")
+    if report is not None:
+        (tmp_path / "incidents").mkdir()
+    if report:
+        (tmp_path / "incidents/a.md").write_text(report, encoding="utf-8")
+    code, decision, text = strict_check("--k8s-dir", manifest())
+    assert (code, decision) == (1, "BLOCK") and "required: false" in text
+
+
+def test_a_project_can_say_that_it_has_no_incidents(strict_check, manifest, tmp_path):
+    (tmp_path / ".graveyard.yml").write_text("checks: {incidents: {required: false}}", encoding="utf-8")
+    code, decision, text = strict_check("--k8s-dir", manifest())
+    assert (code, decision) == (0, "GO") and "not checked: Incident Gates" in text
+    assert strict_check()[1] == "BLOCK"  # nothing at all is still no proof
+
+
+def test_no_incidents_needs_a_clear_word(strict_check, manifest, tmp_path):
+    (tmp_path / ".graveyard.yml").write_text("checks: {incidents: {required: 'false'}}", encoding="utf-8")
+    assert strict_check("--k8s-dir", manifest())[0] == 2
 
 
 def test_a_config_with_the_wrong_ending_stops_the_check(check, tests_xml, tmp_path):

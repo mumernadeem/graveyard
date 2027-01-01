@@ -14,7 +14,7 @@ DEFAULTS = {
     "project": "unnamed-project",
     "environment": "production",
     "checks": {
-        "incidents": {"dir": "incidents"},
+        "incidents": {"dir": "incidents", "required": True},
         "tests": {"enabled": True, "min_pass_rate": 95},
         "security": {"enabled": True, "block_on": "CRITICAL", "warn_on": "HIGH", "max_high": 5},
         "k8s": {"enabled": True, "namespace": None, "require_limits": True, "require_probes": True,
@@ -62,7 +62,7 @@ def find_problems(config):
                 errors.append(f"{where}: incident rules cannot be switched off here. Remove the rule from the incident instead")
             elif key not in DEFAULTS["checks"][name]:
                 errors.append(f"unknown setting '{where}'")
-            elif key in ("enabled", "require_limits", "require_probes", "block_latest"):
+            elif key in ("enabled", "required", "require_limits", "require_probes", "block_latest"):
                 if not isinstance(value, bool):
                     errors.append(f"{where} must be true or false")
             elif key == "block_on" or (key == "warn_on" and value is not None):
