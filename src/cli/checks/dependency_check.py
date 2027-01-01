@@ -1,79 +1,40 @@
 """
-Dependency Health Check
-Pings external URLs to ensure dependencies are healthy before deployment.
+Health of the services that a deploy depends on.
 """
-import urllib.request
-import urllib.error
 import time
-import socket
+import urllib.error
+import urllib.request
 
-def run_dependency_check(check_cfg):
-    """
-    Check external dependency health by pinging configured URLs.
-    """
-    urls = check_cfg.get("urls", [])
-    warn_latency = float(check_cfg.get("warn_latency", 3.0))
 
+def ping(url, timeout=5.0):
+    """Ask a health address once. Returns (healthy, short text, seconds)."""
+    start = time.monotonic()
+    request = urllib.request.Request(url, headers={"User-Agent": "graveyard"})
+    try:
+        with urllib.request.urlopen(request, timeout=float(timeout)) as answer:
+            code = answer.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except Exception as e:  # no connection, no such name, too slow, bad certificate
+        return False, str(getattr(e, "reason", None) or e or type(e).__name__), time.monotonic() - start
+    seconds = time.monotonic() - start
+    # 401 and 403 mean that the service works but wants a login.
+    return code < 400 or code in (401, 403), f"HTTP {code}, {seconds:.1f}s", seconds
+
+
+def run_dependency_check(cfg):
+    """Ask every address in the config."""
+    urls = cfg.get("urls") or []
     if not urls:
-        return {"status": "SKIP", "message": "No dependency URLs configured in .graveyard.yml"}
-
-    results = []
-    has_error = False
-    has_warning = False
-
-    for dep in urls:
-        if isinstance(dep, dict):
-            name = dep.get("name", dep.get("url", "unknown"))
-            url = dep.get("url")
-            timeout = float(dep.get("timeout", 5.0))
-        else:
-            name = str(dep)
-            url = str(dep)
-            timeout = 5.0
-
-        if not url:
-            continue
-            
-        if not url.startswith("http"):
-            url = "https://" + url
-
-        try:
-            start_time = time.time()
-            
-            # Create request with a User-Agent to avoid getting blocked by some APIs
-            req = urllib.request.Request(
-                url, 
-                headers={'User-Agent': 'Graveyard-CLI/1.0'}
-            )
-            
-            with urllib.request.urlopen(req, timeout=timeout) as response:
-                latency = time.time() - start_time
-                status_code = response.getcode()
-                
-                # Check HTTP status (200-399 is considered OK for a basic health ping)
-                if status_code >= 400:
-                    results.append(f"{name} ❌ (HTTP {status_code})")
-                    has_error = True
-                elif latency > warn_latency:
-                    results.append(f"{name} ⚠ slow ({latency:.2f}s > {warn_latency}s)")
-                    has_warning = True
-                else:
-                    results.append(f"{name} ✓ ({latency:.2f}s)")
-                    
-        except urllib.error.URLError as e:
-            # e.g., ConnectionRefused, DNS failure
-            results.append(f"{name} ❌ ({getattr(e, 'reason', str(e))})")
-            has_error = True
-        except socket.timeout:
-            results.append(f"{name} ❌ (Timeout > {timeout}s)")
-            has_error = True
-        except Exception:
-            results.append(f"{name} ❌ (Error)")
-            has_error = True
-
-    if has_error:
-        return {"status": "FAIL", "message": ", ".join(results)}
-    elif has_warning:
-        return {"status": "WARN", "message": ", ".join(results)}
-    
-    return {"status": "PASS", "message": ", ".join(results)}
+        return {"status": "SKIP", "message": "No addresses in the config"}
+    texts, status = [], "PASS"
+    for entry in urls:
+        entry = entry if isinstance(entry, dict) else {"url": str(entry)}
+        healthy, text, seconds = ping(entry["url"], entry.get("timeout", 5))
+        texts.append(f"{entry.get('name', entry['url'])}: {text}")
+        if not healthy:
+            status = "FAIL"
+        elif seconds > float(cfg.get("warn_latency", 3)) and status == "PASS":
+            status = "WARN"
+            texts[-1] += " (slow)"
+    return {"status": status, "message": ", ".join(texts)}

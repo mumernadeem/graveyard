@@ -1,109 +1,82 @@
 """
-Deploy Decision Record (DDR) Writer
-Generates an immutable audit trail of every deployment attempt,
-including the checks run, the policies enforced (via postmortems),
-and the final decision.
+Deploy Decision Records: a Markdown file about every check.
+
+These are plain files. Anybody who can change the folder can change them. For an
+audit, keep them somewhere else, for example as CI artifacts.
 """
-import os
-import json
 import datetime
 import getpass
+import os
+import re
 import socket
+import subprocess
+import sys
+
+FOLDER = "deploy-records"
+ICONS = {"PASS": "✅", "FAIL": "❌", "WARN": "⚠️", "SKIP": "⏭️"}
 
 
-def _get_git_info(project_dir="."):
-    """Attempt to extract git info if available."""
-    info = {"commit": "unknown", "branch": "unknown", "author": "unknown"}
+def cell(text):
+    """Text that cannot break a Markdown table."""
+    return str(text).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _git(*args):
     try:
-        # We don't want to rely on the git binary, so we'll do a quick read
-        # of the .git directory if it exists, but this is a best-effort approach.
-        # For a robust solution without dependencies, we'd rely on CI env vars.
-        
-        # Try to use CI env vars first
-        if os.environ.get("GITHUB_SHA"):
-            info["commit"] = os.environ.get("GITHUB_SHA")[:7]
-            info["branch"] = os.environ.get("GITHUB_REF_NAME", "unknown")
-            info["author"] = os.environ.get("GITHUB_ACTOR", "unknown")
-            return info
-            
-        if os.environ.get("CI_COMMIT_SHA"):
-            info["commit"] = os.environ.get("CI_COMMIT_SHORT_SHA", os.environ.get("CI_COMMIT_SHA")[:7])
-            info["branch"] = os.environ.get("CI_COMMIT_BRANCH", "unknown")
-            info["author"] = os.environ.get("GITLAB_USER_LOGIN", "unknown")
-            return info
-
-        git_dir = os.path.join(project_dir, ".git")
-        if os.path.exists(git_dir):
-            head_path = os.path.join(git_dir, "HEAD")
-            if os.path.exists(head_path):
-                with open(head_path, "r", encoding="utf-8") as f:
-                    head_ref = f.read().strip()
-                    if head_ref.startswith("ref: "):
-                        branch = head_ref.split("/")[-1]
-                        info["branch"] = branch
-                        ref_path = os.path.join(git_dir, head_ref[5:])
-                        if os.path.exists(ref_path):
-                            with open(ref_path, "r", encoding="utf-8") as rf:
-                                info["commit"] = rf.read().strip()[:7]
-    except Exception:
-        pass
-    
-    return info
+        proc = subprocess.run(["git", *args], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else "unknown"
 
 
-def write_ddr(project, environment, decision, results, overrides=None):
-    """
-    Write a Deploy Decision Record (DDR) markdown file.
-    """
-    ddr_dir = "deploy-records"
-    if not os.path.exists(ddr_dir):
+def _origin():
+    env = os.environ
+    commit = env.get("GITHUB_SHA") or env.get("CI_COMMIT_SHA") or _git("rev-parse", "HEAD")
+    branch = env.get("GITHUB_REF_NAME") or env.get("CI_COMMIT_REF_NAME") or _git("rev-parse", "--abbrev-ref", "HEAD")
+    user = env.get("GITHUB_ACTOR") or env.get("GITLAB_USER_LOGIN")
+    if not user:
         try:
-            os.makedirs(ddr_dir)
-        except Exception:
-            return None # Fail silently if we can't write audit logs
+            user = getpass.getuser()
+        except (KeyError, OSError, ImportError):
+            user = "unknown"
+        user = f"{user}@{socket.gethostname()}"
+    return commit[:12], branch, user
 
+
+def results_as_markdown(results):
+    """The tables for a record and for the summary page of GitHub."""
+    lines = ["| Check | Result | Details |", "|---|---|---|"]
+    lines += [f"| {name} | {ICONS[r['status']]} {r['status']} | {cell(r['message'])} |" for name, r in results.items()]
+    rules = results.get("Incident Gates", {}).get("enforced_rules", [])
+    if rules:
+        lines += ["", "## Rules from incidents", "", "| Rule | Result | Reason | Incident | Severity |", "|---|---|---|---|---|"]
+        lines += [f"| {cell(r['rule'])} | {ICONS[r['status']]} {r['status']} | {cell(r.get('reason', ''))} | "
+                  f"{cell(r['source'])} | {cell(r['severity'])} |" for r in rules]
+    return "\n".join(lines) + "\n"
+
+
+def write_ddr(project, environment, decision, results, reason=""):
+    """Write a record. Returns its path, or None with a message if it cannot be written."""
     now = datetime.datetime.now(datetime.timezone.utc)
-    timestamp_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    file_timestamp = now.strftime("%Y%m%d-%H%M%S")
-    
-    git_info = _get_git_info()
-    user = os.environ.get("USER", getpass.getuser())
-    host = socket.gethostname()
-    
-    filename = f"{file_timestamp}-{project}-{environment}-{decision.lower()}.md"
-    filepath = os.path.join(ddr_dir, filename)
-    
-    with open(filepath, "w", encoding="utf-8") as f:
-        f.write(f"# Deploy Decision Record: {project} → {environment}\n\n")
-        
-        f.write("## 📝 Metadata\n")
-        f.write(f"- **Date:** {timestamp_str}\n")
-        f.write(f"- **Decision:** `{decision}`\n")
-        f.write(f"- **Triggered By:** {user}@{host}\n")
-        f.write(f"- **Commit:** `{git_info['commit']}` (Branch: `{git_info['branch']}`)\n\n")
-        
-        f.write("## 🛡️ Checks Executed\n\n")
-        f.write("| Check | Status | Details |\n")
-        f.write("|---|---|---|\n")
-        for check_name, result in results.items():
-            icon = "✅" if result["status"] == "PASS" else "❌" if result["status"] == "FAIL" else "⚠️" if result["status"] == "WARN" else "⏭️"
-            f.write(f"| {check_name} | {icon} {result['status']} | {result['message']} |\n")
-            
-        f.write("\n## 🧠 Incident-Trained Policies Enforced\n\n")
-        
-        incident_result = results.get("Incident Gates", {})
-        enforced = incident_result.get("enforced_rules", [])
-        
-        if enforced:
-            f.write("| Policy | Source | Severity | Result |\n")
-            f.write("|---|---|---|---|\n")
-            for rule in enforced:
-                icon = "✅" if rule["status"] == "PASS" else "❌" if rule["status"] == "FAIL" else "ℹ️"
-                f.write(f"| {rule['rule']} | `{rule['source']}` | {rule.get('severity', 'unknown')} | {icon} |\n")
-        else:
-            f.write("*No incident-trained policies were enforced during this deploy.*\n")
-            
-        f.write("\n---\n")
-        f.write(f"*Generated by Graveyard CLI at {timestamp_str}*")
-
-    return filepath
+    commit, branch, user = _origin()
+    text = (f"# Deploy Decision Record: {cell(project)} → {cell(environment)}\n\n"
+            f"- **Decision:** `{decision}`{' - ' + cell(reason) if reason else ''}\n"
+            f"- **Date:** {now:%Y-%m-%dT%H:%M:%SZ}\n"
+            f"- **Commit:** `{commit}` (branch `{cell(branch)}`)\n"
+            f"- **Started by:** {cell(user)}\n\n## Checks\n\n{results_as_markdown(results)}")
+    name = "-".join([now.strftime("%Y%m%d-%H%M%S"),
+                     *(re.sub(r"[^A-Za-z0-9._]+", "-", str(p)).strip("-.")[:60] or "x" for p in (project, environment)),
+                     decision.lower()])
+    try:
+        os.makedirs(FOLDER, exist_ok=True)
+        for number in range(1000):  # two checks in the same second get two files
+            path = os.path.join(FOLDER, f"{name}{f'-{number}' if number else ''}.md")
+            try:
+                with open(path, "x", encoding="utf-8", newline="\n") as f:
+                    f.write(text)
+                return path
+            except FileExistsError:
+                continue
+    except OSError as e:
+        print(f"The record could not be written: {e}", file=sys.stderr)
+    return None

@@ -17,7 +17,6 @@ class TestDemo:
         def _no_network(*args, **kwargs):
             raise AssertionError("demo must not make network calls")
 
-        monkeypatch.setattr(graveyard, "run_dependency_check", _no_network)
         monkeypatch.setattr("urllib.request.urlopen", _no_network)
 
         # Run from an empty directory, like a fresh `pip install` user would.
@@ -25,13 +24,21 @@ class TestDemo:
         graveyard.cmd_demo(argparse.Namespace())
 
         out = capsys.readouterr().out
-        assert "3 incidents" in out
-        assert "DEPLOY BLOCKED" in out
-        assert "Offline mode" in out
+        assert "3 incidents, 3 rules: 1 passed, 2 broken" in out
+        assert "because of: Checkout was down during server maintenance" in out
+        assert "BLOCK: " in out
 
         # Nothing is written into the user's working directory.
         assert os.listdir(tmp_path) == []
         assert os.getcwd() == str(tmp_path)
+
+    def test_the_readme_shows_the_real_output(self, capsys):
+        import pathlib
+        graveyard.cmd_demo(argparse.Namespace())
+        out = capsys.readouterr().out
+        readme = (pathlib.Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+        shown = readme.split("```text\n")[1].split("```")[0]
+        assert [line for line in shown.splitlines() if line.strip() and line not in out] == []
 
     def test_demo_data_is_bundled(self):
         demo_data = os.path.join(graveyard.CLI_DIR, "demo_data")

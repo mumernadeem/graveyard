@@ -1,56 +1,47 @@
-# Graveyard — Configuration Example
-# Copy this file to .graveyard.yml in your project root, then edit the values.
-# Run `graveyard init` to auto-generate one tailored to your project.
-
+# Copy this to .graveyard.yml. Every setting is optional, the values here are the defaults.
+# Rules from incidents come on top: they can make the gate stricter, never weaker.
+#
+# Every check except the incidents has the setting "enabled: true". With false, the check does
+# not block by itself, but incident rules can still use its facts.
 project: my-app
 environment: production
 
-# Checks configuration
 checks:
-  tests:
-    enabled: true
-    # Minimum pass rate (percentage). Fail if below this.
-    min_pass_rate: 95
-    # Minimum coverage percentage. Warn if below this.
-    min_coverage: 80
+  incidents:
+    # dir: incidents     # counted from the folder where you start the check. It must exist
 
-  security:
+  tests:                 # needs --tests
     enabled: true
-    # Block deploys when a vulnerability of this severity is found.
-    # Options: CRITICAL, HIGH, MEDIUM, LOW
-    block_on: CRITICAL
-    # Warn (don't block) on this severity.
+    min_pass_rate: 95    # percent, skipped tests do not count
+
+  security:              # needs Trivy and --image
+    block_on: CRITICAL   # this severity and everything above it: LOW, MEDIUM, HIGH, CRITICAL
     warn_on: HIGH
-    # Max number of HIGH vulns before blocking (0 = any HIGH blocks).
-    max_high: 5
+    max_high: 5          # more HIGH findings than this block, too
 
-  k8s:
-    enabled: true
-    namespace: default
+  k8s:                   # needs --k8s-dir
+    min_replicas: 2
     require_limits: true
     require_probes: true
-    min_replicas: 2
+    block_latest: true
+    # namespace: shop    # manifests for another namespace block the deploy
 
   dependencies:
-    enabled: true
-    # External services that must be healthy before deploy.
-    urls:
-      - name: Stripe API
-        url: https://api.stripe.com
-        timeout: 5
-      - name: GitHub API
-        url: https://api.github.com
-        timeout: 5
-    # Max response time (seconds) before warning.
-    warn_latency: 3
+    warn_latency: 3      # seconds
+    urls: []
+    # urls:
+    #   - name: Payment service
+    #     url: https://payments.example.com/health
+    #     timeout: 5
 
-  compliance:
-    enabled: true
-
-  cost:
-    enabled: true
-    # Warn if estimated monthly cost increase exceeds this (USD).
-    warn_threshold: 50
-    # Cloud provider for cost estimation:
-    # aws | gcp | azure | hetzner | digitalocean | linode | blended
-    provider: aws
+  cost:                  # a rough estimate. It can warn, but it never blocks
+    warn_threshold: 50   # a month
+    provider: blended    # aws, gcp, azure, hetzner, digitalocean, linode or blended
+    # Or your own prices, for one server:
+    # node_monthly: 150
+    # node_vcpus: 4
+    # node_ram_gb: 16
+    # Or for one hour:
+    # vcpu_hour: 0.042
+    # gb_ram_hour: 0.006
+    # currency: EUR

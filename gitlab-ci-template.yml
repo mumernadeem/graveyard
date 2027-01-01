@@ -1,51 +1,56 @@
-# ─── Graveyard GitLab CI/CD Template ─────────────────────────────────
-# Drop into your .gitlab-ci.yml:
+# Graveyard in GitLab CI. Add this to your .gitlab-ci.yml. The stage must come after the
+# jobs that write results/ and k8s/, and before the deploy:
 #
+#   stages: [build, test, check, deploy]
 #   include:
-#     - remote: 'https://raw.githubusercontent.com/mumernadeem/graveyard/main/gitlab-ci-template.yml'
+#     - remote: https://raw.githubusercontent.com/mumernadeem/graveyard/master/gitlab-ci-template.yml
+#       inputs:
+#         stage: check
+#         tests: results/
+#         k8s_dir: k8s/
 #
-# Then add the `graveyard_deploy_check` job to any stage.
-# ─────────────────────────────────────────────────────────────────────
+# This cannot scan images, because Trivy is missing here. For the rule security_scan, build
+# the Docker image of Graveyard and use it in a job of your own.
 
 spec:
   inputs:
+    stage:
+      default: test
     config:
-      default: ".graveyard.yml"
-      description: "Path to Graveyard configuration file"
+      default: ""
+      description: "Config file"
     tests:
       default: ""
-      description: "Path to test results directory (JUnit XML)"
-    image:
-      default: ""
-      description: "Container image to scan"
+      description: "JUnit XML file or folder"
     k8s_dir:
       default: ""
-      description: "Path to K8s manifest YAML files"
+      description: "Rendered Kubernetes manifests"
+    base:
+      default: ""
+      description: "The last deployed commit, for blast_radius. Not needed for merge requests and pushes"
     graveyard_ref:
-      default: "main"
-      description: "Branch/tag/commit of Graveyard to use"
+      default: master
+      description: "Branch, tag or commit of Graveyard. A commit is the safest"
 ---
 
-graveyard_deploy_check:
-  stage: test
-  image: python:3.12-slim
-  before_script:
-    # Pull just the Graveyard CLI script (zero pip install needed).
-    - apt-get update -qq && apt-get install -y -qq curl
-    - curl -sSL https://raw.githubusercontent.com/mumernadeem/graveyard/$[[ inputs.graveyard_ref ]]/src/cli/graveyard.py -o /tmp/graveyard.py
-    - chmod +x /tmp/graveyard.py
+graveyard:
+  stage: $[[ inputs.stage ]]
+  image: python:3.14  # with git, for the rule blast_radius
+  variables:
+    GIT_DEPTH: 0  # the full history, also for blast_radius
+    IN_CONFIG: $[[ inputs.config ]]
+    IN_TESTS: $[[ inputs.tests ]]
+    IN_K8S_DIR: $[[ inputs.k8s_dir ]]
+    IN_BASE: $[[ inputs.base ]]
+    IN_REF: $[[ inputs.graveyard_ref ]]
   script:
-    - |
-      ARGS="--config $[[ inputs.config ]]"
-      [ -n "$[[ inputs.tests ]]" ]   && ARGS="$ARGS --tests $[[ inputs.tests ]]"
-      [ -n "$[[ inputs.image ]]" ]   && ARGS="$ARGS --image $[[ inputs.image ]]"
-      [ -n "$[[ inputs.k8s_dir ]]" ] && ARGS="$ARGS --k8s-dir $[[ inputs.k8s_dir ]]"
-      python3 /tmp/graveyard.py check $ARGS
+    - pip install --quiet "https://github.com/mumernadeem/graveyard/archive/$IN_REF.tar.gz"
+    - graveyard check ${IN_CONFIG:+"--config=$IN_CONFIG"} ${IN_TESTS:+"--tests=$IN_TESTS"} ${IN_K8S_DIR:+"--k8s-dir=$IN_K8S_DIR"} ${IN_BASE:+"--base=$IN_BASE"}
   artifacts:
     when: always
     paths:
       - deploy-records/
     expire_in: 90 days
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

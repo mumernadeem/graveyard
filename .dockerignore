@@ -1,10 +1,6 @@
-__pycache__/
-*.pyc
-*.pyo
-venv/
-.git/
-.gitignore
-raw/
-unique_ideas_recommendation.md
-TARGETS.md
-*.md.resolved
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!src
+**/__pycache__

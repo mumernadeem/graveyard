@@ -37,9 +37,8 @@ dist/
 # Emergent agent workspace files (not part of the public OSS project)
 .emergent/
 
-# Demo / Test-generated DDRs (keep curated examples in deploy-records/.gitkeep)
-deploy-records/*.md
-!deploy-records/.gitkeep
+# Records of local checks
+deploy-records/
 
 # Environment and credential files
 .env

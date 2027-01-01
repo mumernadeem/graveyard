@@ -1,84 +1,78 @@
 name: "Graveyard Deploy Check"
-description: "Run incident-trained deploy gates: postmortems become enforceable rules. Block bad deploys before they ship."
+description: "Check the rules from your past incidents before every deploy."
 author: "mumernadeem"
 
 branding:
-  icon: 'shield'
-  color: 'gray-dark'
+  icon: "shield"
+  color: "gray-dark"
 
 inputs:
   config:
-    description: "Path to .graveyard.yml configuration file"
-    required: false
-    default: ".graveyard.yml"
+    description: "Config file. Default: .graveyard.yml if it exists"
+    default: ""
   tests:
-    description: "Path to test results directory containing JUnit XML files"
-    required: false
+    description: "JUnit XML file or folder"
     default: ""
   image:
-    description: "Container image name to scan with Trivy (e.g. my-app:v1.2.3)"
-    required: false
+    description: "Image to scan. Trivy must be installed in an earlier step"
     default: ""
   k8s-dir:
-    description: "Path to K8s manifest YAML files for validation"
-    required: false
+    description: "Rendered Kubernetes manifests, a file or a folder"
     default: ""
   namespace:
-    description: "Kubernetes namespace override"
-    required: false
+    description: "The namespace that the manifests must use"
+    default: ""
+  base:
+    description: "The last deployed commit, for the rule blast_radius. Not needed for pushes and pull requests"
     default: ""
   output:
-    description: "Output format: text or json"
-    required: false
+    description: "text or json"
     default: "text"
 
 outputs:
   decision:
-    description: "Final deploy decision: GO, CAUTION, or BLOCK"
+    description: "GO, CAUTION or BLOCK. The step fails on BLOCK"
     value: ${{ steps.graveyard.outputs.decision }}
 
 runs:
   using: "composite"
   steps:
-    - name: Run Graveyard Check
+    - name: Check the deploy
       id: graveyard
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        IN_CONFIG: ${{ inputs.config }}
+        IN_TESTS: ${{ inputs.tests }}
+        IN_IMAGE: ${{ inputs.image }}
+        IN_K8S_DIR: ${{ inputs.k8s-dir }}
+        IN_NAMESPACE: ${{ inputs.namespace }}
+        IN_BASE: ${{ inputs.base }}
+        IN_OUTPUT: ${{ inputs.output }}
       run: |
-        # The graveyard.py script lives in this action's repo (github.action_path).
-        # When users do `uses: mumernadeem/graveyard@v1`, GitHub auto-checks out
-        # this repo to ${GITHUB_ACTION_PATH}. We run the script from there
-        # against the user's working directory.
+        # -I: modules in the repository of the user must not replace modules of Python.
+        place="$(mktemp -d "$RUNNER_TEMP/graveyard.XXXXXXXX")"
+        echo "record=${place##*.}" >> "$GITHUB_OUTPUT"
+        python3 -I -m venv "$place"
+        python="$place/bin/python"
+        if [ ! -e "$python" ]; then python="$place/Scripts/python.exe"; fi  # Windows
+        "$python" -I -m pip install --quiet --disable-pip-version-check "$ACTION_PATH"
+        args=()
+        add() { if [ -n "$2" ]; then args+=("$1=$2"); fi; }
+        add --config "$IN_CONFIG"
+        add --tests "$IN_TESTS"
+        add --image "$IN_IMAGE"
+        add --k8s-dir "$IN_K8S_DIR"
+        add --namespace "$IN_NAMESPACE"
+        add --base "$IN_BASE"
+        add --output "$IN_OUTPUT"
+        "$python" -I -m cli.graveyard check "${args[@]}"
 
-        SCRIPT="${GITHUB_ACTION_PATH}/src/cli/graveyard.py"
-        if [ ! -f "$SCRIPT" ]; then
-          echo "::error::Graveyard CLI not found at $SCRIPT"
-          exit 2
-        fi
-
-        ARGS=()
-        [ -n "${{ inputs.config }}" ]    && ARGS+=(--config "${{ inputs.config }}")
-        [ -n "${{ inputs.tests }}" ]     && ARGS+=(--tests "${{ inputs.tests }}")
-        [ -n "${{ inputs.image }}" ]     && ARGS+=(--image "${{ inputs.image }}")
-        [ -n "${{ inputs.k8s-dir }}" ]   && ARGS+=(--k8s-dir "${{ inputs.k8s-dir }}")
-        [ -n "${{ inputs.namespace }}" ] && ARGS+=(--namespace "${{ inputs.namespace }}")
-        [ -n "${{ inputs.output }}" ]    && ARGS+=(--output "${{ inputs.output }}")
-
-        echo "▶ python3 $SCRIPT check ${ARGS[*]}"
-        python3 "$SCRIPT" check "${ARGS[@]}"
-        EXIT_CODE=$?
-
-        if [ $EXIT_CODE -eq 0 ]; then
-          echo "decision=GO" >> "$GITHUB_OUTPUT"
-        else
-          echo "decision=BLOCK" >> "$GITHUB_OUTPUT"
-        fi
-        exit $EXIT_CODE
-
-    - name: Upload Deploy Decision Records
+    - name: Keep the record
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
-        name: deploy-records
+        name: deploy-records-${{ github.job }}-${{ steps.graveyard.outputs.record }}
         path: deploy-records/
         if-no-files-found: ignore
         retention-days: 90

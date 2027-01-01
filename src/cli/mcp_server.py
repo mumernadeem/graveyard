@@ -3,10 +3,11 @@ Graveyard MCP server: deploy gates for AI coding agents.
 
 `graveyard mcp` speaks the Model Context Protocol over stdio, so an agent such
 as Claude Code can read the rules learned from past incidents and must pass the
-same deploy check as a person. Standard library only.
+same deploy check as a person. The agent can also skip it: this is a tool for the agent,
+not a wall. Run the check in CI too.
 
 An agent can write files, including incident files. Three limits follow from that:
-  * `custom_command` rules run a shell command, so they are skipped unless the
+  * `custom_command` rules run a shell command, so they are not run unless the
     server was started with --allow-commands. A skipped rule turns GO into CAUTION.
   * Paths must stay inside the project the server was started in.
   * draft_incident_rules returns text. It never writes a file or calls an API.
@@ -19,11 +20,14 @@ import os
 import re
 import sys
 
-from checks.incident_check import parse_incident_file
-from incident_learner import extract_rules_heuristic, format_postmortem_markdown
+from checks.incident_check import read_incidents
+from config import ConfigError, load_config
+from incident_learner import draft_from_text, format_postmortem_markdown
+from rules import describe
+from version import VERSION
 
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
-SERVER_INFO = {"name": "graveyard", "version": "0.7.0"}
+SERVER_INFO = {"name": "graveyard", "version": VERSION}
 IMAGE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")
 
 TOOLS = [
@@ -47,6 +51,7 @@ TOOLS = [
                 "k8s_dir": {"type": "string", "description": "Kubernetes manifests, relative to the project"},
                 "tests": {"type": "string", "description": "JUnit XML results, relative to the project"},
                 "image": {"type": "string", "description": "Container image to scan, e.g. my-app:v1.2.3"},
+                "base": {"type": "string", "description": "The last deployed commit, for the rule blast_radius"},
             },
             "additionalProperties": False,
         },
@@ -54,8 +59,8 @@ TOOLS = [
     {
         "name": "draft_incident_rules",
         "description": (
-            "Turn an incident description into a draft postmortem with deploy rules. Returns text for "
-            "a person to review. It does not save anything."
+            "Look for clear words in an incident description and draft an incident file. It does not "
+            "understand the incident. Returns text for a person to review and saves nothing."
         ),
         "inputSchema": {
             "type": "object",
@@ -86,29 +91,14 @@ def _inside_project(path, label):
     return path
 
 
-def _incidents_dir():
-    from config import get_check_config, load_config
-
-    config, _ = load_config(None)
-    return get_check_config(config, "incidents").get("dir", "incidents")
-
-
 def list_deploy_rules(_arguments, _allow_commands):
     """Every rule, with its source incident."""
-    rules = []
-    for root, _, files in os.walk(_incidents_dir()):
-        for name in sorted(files):
-            if not name.endswith(".md"):
-                continue
-            incident = parse_incident_file(os.path.join(root, name))
-            for rule in incident["rules"]:
-                rules.append({
-                    "rule": rule,
-                    "incident": incident["title"] or name,
-                    "severity": incident["severity"],
-                    "file": name,
-                })
-    return {"count": len(rules), "rules": rules}
+    config, _ = load_config()
+    incidents = read_incidents(config["checks"]["incidents"]["dir"])
+    rules = [{"rule": rule, "meaning": describe(rule), "incident": i["title"] or i["file"], "severity": i["severity"],
+              "file": i["file"]} for i in incidents for rule in i["rules"]]
+    broken = [{"file": i["file"], "problem": error} for i in incidents for error in i["errors"]]
+    return {"count": len(rules), "rules": rules, "cannot_be_enforced": broken}
 
 
 def check_deploy(arguments, allow_commands):
@@ -118,6 +108,8 @@ def check_deploy(arguments, allow_commands):
     image = arguments.get("image")
     if image and not IMAGE_PATTERN.match(image):
         raise ToolError("image is not a valid container image reference")
+    if arguments.get("base") and not IMAGE_PATTERN.match(arguments["base"]):
+        raise ToolError("base is not a valid commit or branch")
 
     args = argparse.Namespace(
         config=None,
@@ -125,15 +117,13 @@ def check_deploy(arguments, allow_commands):
         tests=_inside_project(arguments["tests"], "tests") if arguments.get("tests") else None,
         image=image,
         namespace=None,
+        base=arguments.get("base"),
         output="json",
         allow_commands=allow_commands,
     )
     captured = io.StringIO()
     with contextlib.redirect_stdout(captured):
-        try:
-            graveyard.cmd_check(args)
-        except SystemExit:  # cmd_check exits 1 on BLOCK, after printing its result
-            pass
+        graveyard.cmd_check(args)
     return json.loads(captured.getvalue())
 
 
@@ -142,8 +132,8 @@ def draft_incident_rules(arguments, _allow_commands):
     text = arguments["incident"].strip()
     if not text:
         raise ToolError("incident is empty")
-    data = extract_rules_heuristic(text)
-    return {"rules": data.get("rules", []), "draft_markdown": format_postmortem_markdown(data)}
+    data = draft_from_text(text)
+    return {"rules": data["rules"], "notes": data["notes"], "draft_markdown": format_postmortem_markdown(data)}
 
 
 HANDLERS = {
@@ -175,6 +165,8 @@ def _call_tool(params, allow_commands):
         return {"content": [{"type": "text", "text": text}], "isError": False}
     except ToolError as exc:
         return {"content": [{"type": "text", "text": str(exc)}], "isError": True}
+    except ConfigError as exc:
+        return {"content": [{"type": "text", "text": f"The check cannot start, treat this as BLOCK: {exc}"}], "isError": True}
     except Exception as exc:  # keep the session alive, and never report a crash as a pass
         message = f"Check could not be completed, treat this as BLOCK: {type(exc).__name__}: {exc}"
         return {"content": [{"type": "text", "text": message}], "isError": True}
@@ -190,6 +182,9 @@ def handle_message(message, allow_commands=False):
     method = message["method"]
     params = message.get("params") or {}
     reply = {"jsonrpc": "2.0", "id": message["id"]}
+    if not isinstance(params, dict):
+        reply["error"] = {"code": -32602, "message": "Invalid params"}
+        return reply
     if method == "initialize":
         wanted = params.get("protocolVersion")
         reply["result"] = {

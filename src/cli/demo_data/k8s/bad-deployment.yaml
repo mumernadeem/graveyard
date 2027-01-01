@@ -1,22 +1,26 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: bad-app
+  name: checkout
   namespace: staging
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: bad-app
+      app: checkout
   template:
     metadata:
       labels:
-        app: bad-app
+        app: checkout
     spec:
       containers:
       - name: web
-        image: my-app:latest
+        image: shop/checkout:latest
         imagePullPolicy: Always
-        # Missing resources
-        # Missing livenessProbe
-        # Missing readinessProbe
+        resources:
+          limits:
+            memory: 256Mi
+        livenessProbe:
+          httpGet: {path: /healthz, port: 8080}
+        readinessProbe:
+          httpGet: {path: /ready, port: 8080}

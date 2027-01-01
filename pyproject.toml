@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "graveyard-cli"
-version = "0.6.0"
-description = "Incident-Trained Deploy Gates. Turn your past postmortems into unbreakable deploy safeguards."
+dynamic = ["version"]
+description = "Rules from past incidents, checked before every deploy."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
+dependencies = ["pyyaml>=6.0", "tzdata"]
 authors = [
     {name = "Umer Nadeem"}
 ]
@@ -19,10 +20,7 @@ keywords = [
     "devops",
     "incident-management",
     "postmortems",
-    "kubernetes",
-    "policy-as-code",
-    "compliance",
-    "soc2"
+    "kubernetes"
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -36,6 +34,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 
 [project.urls]
@@ -45,6 +44,9 @@ Issues = "https://github.com/mumernadeem/graveyard/issues"
 
 [project.scripts]
 graveyard = "cli.graveyard:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "cli.version.VERSION"}
 
 [tool.setuptools.package-dir]
 "" = "src"
