@@ -6,6 +6,8 @@
 **Write a rule into the report of an incident. Graveyard checks it before every
 deploy, and tells you which incident it comes from.**
 
+[Try it in your browser](https://graveyard-gate.duckdns.org), without an installation.
+
 ```bash
 pip install git+https://github.com/mumernadeem/graveyard.git
 graveyard demo

@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: graveyard
+  labels:
+    # Kubernetes refuses every pod here that asks for more rights than it needs.
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: website
+  labels:
+    app.kubernetes.io/name: graveyard
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: graveyard
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: graveyard
+    spec:
+      # One copy on each server, if possible. Then one server can restart.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: graveyard
+      # The server in Singapore is far away from the others. Use it only if there is no other.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - {key: region, operator: NotIn, values: [sg]}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65533
+        runAsGroup: 65533
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: website
+          image: docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+          command: [caddy, run, --config, /site/Caddyfile, --adapter, caddyfile]
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          lifecycle:
+            preStop:
+              sleep: {seconds: 10}  # visitors move to the other pod first
+          resources:
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: site, mountPath: /site, readOnly: true}
+            - {name: tmp, mountPath: /data}
+            - {name: tmp, mountPath: /config}
+      volumes:
+        - name: site
+          configMap: {name: site}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: website
+spec:
+  selector:
+    app.kubernetes.io/name: graveyard
+  ports:
+    - {name: http, port: 80, targetPort: http}

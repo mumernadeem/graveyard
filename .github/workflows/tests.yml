@@ -89,3 +89,25 @@ jobs:
           fi
           cat out.txt
           grep -Eq "[1-9][0-9]* (HIGH|CRITICAL)" out.txt
+
+  website:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: pip install .
+      - name: The website must pass its own gate
+        run: |
+          kubectl kustomize site > "$RUNNER_TEMP/site.yaml"
+          graveyard check --k8s-dir "$RUNNER_TEMP/site.yaml"
+      - name: It starts with the same limits as in Kubernetes
+        run: |
+          image=$(sed -n 's/^ *image: //p' site/website.yaml)
+          docker run -d --name website --user 65533:65533 --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /data:mode=1777 --tmpfs /config:mode=1777 -v "$PWD/site:/site:ro" -p 127.0.0.1:8080:8080 \
+            "$image" caddy run --config /site/Caddyfile --adapter caddyfile
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/healthz
+          for file in "" style.css app.js worker.js examples.json icon.svg; do
+            curl -fsS -D headers.txt -o /dev/null "http://127.0.0.1:8080/$file"
+            grep -qi '^content-security-policy: ' headers.txt
+          done
+          docker logs website
